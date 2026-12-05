@@ -180,8 +180,8 @@ body.has-frame .app {
   height: auto;
   min-height: 0;
 }
-.app-frame-mark { display: inline-flex; color: var(--primary); }
-.app-frame-mark svg { width: 16px; height: 16px; }
+.app-frame-mark { display: inline-flex; }
+.app-frame-mark svg { width: 17px; height: 17px; display: block; }
 .app-frame-title { font-size: 12.5px; font-weight: 600; letter-spacing: .01em; color: var(--text-2); }
 .app-frame-drag { flex: 1 1 auto; height: 100%; }
 .app-frame-actions { display: flex; align-items: center; gap: 2px; }
@@ -317,19 +317,15 @@ svg { display: block; }
   border-radius: 12px;
 }
 .brand-logo {
-  width: 40px;
-  height: 40px;
+  width: 42px;
+  height: 42px;
   flex: none;
   display: grid;
   place-items: center;
-  color: var(--on-primary);
-  border-radius: 13px;
-  background:
-    radial-gradient(120% 120% at 15% 10%, rgba(255, 255, 255, .38), transparent 50%),
-    linear-gradient(145deg, var(--primary), var(--primary-press));
-  box-shadow: 0 10px 26px var(--primary-soft), inset 0 1px 0 rgba(255, 255, 255, .25);
+  border-radius: 14px;
+  filter: drop-shadow(0 8px 20px var(--primary-soft));
 }
-.brand-logo [data-icon] > svg { width: 23px; height: 23px; stroke-width: 2; }
+.brand-logo > svg { width: 42px; height: 42px; display: block; }
 .brand-text { display: flex; flex-direction: column; min-width: 0; }
 .brand-text strong { font-size: 16px; font-weight: 650; letter-spacing: .02em; line-height: 1.2; }
 .brand-text small { font-size: 11px; font-weight: 600; letter-spacing: .22em; color: var(--text-3); margin-top: 2px; }

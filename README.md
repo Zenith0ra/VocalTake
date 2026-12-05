@@ -1,6 +1,6 @@
-# 录唱间 · VocalTake
+# Vocal Take
 
-录唱间是一款 Windows 本地 K 歌和录音软件。导入歌曲，分离伴奏，跟着歌词练唱，再把人声和伴奏混合导出。
+Vocal Take 是一款 Windows 本地 K 歌和录音软件。导入歌曲，分离伴奏，跟着歌词练唱，再把人声和伴奏混合导出。
 
 ## 功能
 
@@ -17,7 +17,7 @@
 想省掉命令行的话，可以直接用打包好的 `VocalTake.exe`（约 123 MB，自带 Python 运行时、FFmpeg 和分离环境的下载器）：
 
 1. 双击 `VocalTake.exe`。窗口没有系统标题栏，最小化 / 最大化 / 关闭和拖动都在应用顶部那条栏上（按住顶部栏拖动就是移动窗口，双击可以最大化 / 还原，四边四角可以拖拽改变大小）。曲库、录音与日志会生成在 exe 同一层目录里，所以把 exe 放在项目根目录就能直接沿用现有的 `data/` 和 `recordings/`。
-2. 想从桌面启动，双击 `create_shortcut.cmd`，会在桌面放一个「录唱间」快捷方式。
+2. 想从桌面启动，双击 `create_shortcut.cmd`，会在桌面放一个「Vocal Take」快捷方式。
 3. 伴奏分离要 PyTorch + Demucs（装好约 600 MB），没有塞进 exe：第一次点「分离伴奏」时会问你要不要装，点「现在安装」就自动下载便携 Python 3.12 和 CPU 版 torch/demucs（约 120 MB 下载 / 约 600 MB 落盘），装到 exe 旁边的 `runtime\` 里，装完自动继续分离。安装进度在「设置 → 本机文件 → 伴奏分离环境」里能看到；删掉 `runtime\` 就等于卸载。
    - 想先装一份 CUDA 版、或者机器上已经有装了 demucs 的 Python，把 `python.exe` 路径写进环境变量 `VOTAKE_PYTHON`，程序会优先用它。
    - 下载慢的话，把 PyPI 镜像写进 `VOTAKE_PIP_INDEX`（如 `https://pypi.tuna.tsinghua.edu.cn/simple`）。
@@ -48,7 +48,7 @@
    .\start.cmd
    ```
 
-   安装脚本会自动检测显卡：检测到 NVIDIA 就安装 CUDA 12.8 版 PyTorch，否则装 CPU 版；也可以用 `.\setup.cmd --cuda` 或 `.\setup.cmd --cpu` 强制指定。之后也可双击 `start.cmd` 打开录唱间。
+   安装脚本会自动检测显卡：检测到 NVIDIA 就安装 CUDA 12.8 版 PyTorch，否则装 CPU 版；也可以用 `.\setup.cmd --cuda` 或 `.\setup.cmd --cpu` 强制指定。之后也可双击 `start.cmd` 打开 Vocal Take。
 3. 在点歌台导入歌曲，进入演唱间。录音前请在 Windows 隐私设置中允许桌面应用访问麦克风。
 
 首次安装需要下载 Python 依赖，首次分离伴奏时 Demucs 会下载模型。在线搜索歌词时，搜索词会发送到 [LRCLIB](https://lrclib.net/)。音频处理和录音保存在本机。

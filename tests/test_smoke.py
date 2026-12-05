@@ -76,7 +76,7 @@ class ServerTests(unittest.TestCase):
     def test_backend_and_static_assets(self):
         with self.server() as (base, root):
             with urlopen(base, timeout=5) as response:
-                self.assertIn(b"VocalTake", response.read())
+                self.assertIn(b"Vocal Take", response.read())
             for asset in ("main.js", "recording.js", "icons.js", "styles.css", "studio.jpg", "favicon.svg"):
                 with self.subTest(asset=asset), urlopen(f"{base}/{asset}", timeout=5) as response:
                     self.assertTrue(response.read(1))

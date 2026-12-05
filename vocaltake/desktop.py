@@ -18,7 +18,7 @@ SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 VK_LBUTTON = 0x01
 SPI_GETWORKAREA = 0x0030
-WINDOW_TITLE = "录唱间 · VocalTake"
+WINDOW_TITLE = "Vocal Take"
 
 
 class WindowState:
@@ -163,7 +163,7 @@ def main():
 
     from webview.platforms.winforms import is_chromium
     if not is_chromium:
-        raise RuntimeError("请先安装 Microsoft Edge WebView2 Runtime，再打开录唱间。")
+        raise RuntimeError("请先安装 Microsoft Edge WebView2 Runtime，再打开 Vocal Take。")
 
     from .server import JOBS, app
 
@@ -174,7 +174,7 @@ def main():
         lock.bind(("127.0.0.1", port))
     except OSError as error:
         lock.close()
-        raise RuntimeError(f"无法启动本地服务。请关闭已有的录唱间窗口或释放端口 {port}。") from error
+        raise RuntimeError(f"无法启动本地服务。请关闭已有的 Vocal Take 窗口或释放端口 {port}。") from error
 
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
                                           timeout_graceful_shutdown=3))
@@ -200,7 +200,7 @@ def main():
         def can_close():
             if state.recording or any(job["status"] == "running" for job in JOBS.copy().values()):
                 ctypes.windll.user32.MessageBoxW(
-                    None, "请结束并保存录音，或等待伴奏分离完成后再关闭窗口。", "录唱间", 0x40030,
+                    None, "请结束并保存录音，或等待伴奏分离完成后再关闭窗口。", "Vocal Take", 0x40030,
                 )
                 return False
             return True
@@ -217,5 +217,5 @@ if __name__ == "__main__":
     try:
         main()
     except Exception as error:
-        ctypes.windll.user32.MessageBoxW(None, str(error), "录唱间无法启动", 0x10)
+        ctypes.windll.user32.MessageBoxW(None, str(error), "Vocal Take 无法启动", 0x10)
         raise SystemExit(1) from error

@@ -1,7 +1,7 @@
-﻿# 在桌面创建「录唱间」快捷方式
+﻿# 在桌面创建「Vocal Take」快捷方式
 param(
     [string]$Target = (Join-Path $PSScriptRoot '..\VocalTake.exe'),
-    [string]$Name = '录唱间'
+    [string]$Name = 'Vocal Take'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +18,7 @@ $shortcut = $shell.CreateShortcut($link)
 $shortcut.TargetPath = $exe
 $shortcut.WorkingDirectory = Split-Path -Parent $exe
 $shortcut.IconLocation = "$exe,0"
-$shortcut.Description = '录唱间 VocalTake'
+$shortcut.Description = 'Vocal Take'
 $shortcut.Save()
 
 Write-Host "已创建桌面快捷方式：$link"

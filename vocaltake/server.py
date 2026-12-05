@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""录唱间 VocalTake · 本机录唱后端
+"""Vocal Take · 本机录唱后端
 
 流程：导入歌曲 -> 分离伴奏 -> 歌词同步 -> 升降调 -> A/B 循环
 -> 麦克风录音 -> 混音试听 -> 导出 WAV。
@@ -138,7 +138,7 @@ def preferences() -> Preferences:
         return Preferences()
 
 
-app = FastAPI(title="VocalTake", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="Vocal Take", docs_url=None, redoc_url=None, openapi_url=None)
 start_gpu_probe()  # 打包版在这里异步探一次外部解释器能不能用 CUDA
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 app.add_middleware(GZipMiddleware, minimum_size=1400)
@@ -1152,7 +1152,7 @@ def main() -> None:
 
     port = int(os.environ.get("VOTAKE_PORT", "8770"))
     url = f"http://127.0.0.1:{port}"
-    print(f"录唱间 VocalTake  ->  {url}   (GPU: {'on' if GPU else 'off'}, ffmpeg: {FFMPEG})")
+    print(f"Vocal Take  ->  {url}   (GPU: {'on' if GPU else 'off'}, ffmpeg: {FFMPEG})")
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 

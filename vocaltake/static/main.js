@@ -549,7 +549,7 @@ function applyPage() {
   const meta = PAGES[page] || PAGES.home;
   $('pageTitle').textContent = meta.title;
   $('pageSubtitle').textContent = meta.subtitle;
-  document.title = meta.title + ' · 录唱间 VocalTake';
+  document.title = meta.title + ' · Vocal Take';
   $('viewport').scrollTop = 0;
   closeMenus();
   if (!stagePage) {
@@ -4741,11 +4741,11 @@ async function boot() {
 window.addEventListener('unhandledrejection', event => {
   const reason = event.reason;
   if (reason && (reason.name === 'AbortError' || reason.name === 'NotAllowedError')) return;
-  console.error('[VocalTake] 未处理的异步错误', reason);
+  console.error('[Vocal Take] 未处理的异步错误', reason);
 });
 window.addEventListener('error', event => {
   if (event.target && event.target !== window) return; // 资源加载失败由各元素自己处理
-  console.error('[VocalTake] 页面脚本错误', event.message, event.filename, event.lineno);
+  console.error('[Vocal Take] 页面脚本错误', event.message, event.filename, event.lineno);
 });
 
 $$('[data-icon]').forEach(element => {

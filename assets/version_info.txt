@@ -16,12 +16,12 @@ VSVersionInfo(
         StringTable(
           u'080404b0',
           [StringStruct(u'CompanyName', u'VocalTake'),
-           StringStruct(u'FileDescription', u'录唱间 VocalTake'),
+           StringStruct(u'FileDescription', u'Vocal Take'),
            StringStruct(u'FileVersion', u'1.0.0'),
            StringStruct(u'InternalName', u'VocalTake'),
            StringStruct(u'LegalCopyright', u'个人使用'),
            StringStruct(u'OriginalFilename', u'VocalTake.exe'),
-           StringStruct(u'ProductName', u'录唱间 VocalTake'),
+           StringStruct(u'ProductName', u'Vocal Take'),
            StringStruct(u'ProductVersion', u'1.0.0')])
       ]),
     VarFileInfo([VarStruct(u'Translation', [2052, 1200])])
