@@ -1,0 +1,32 @@
+name: Windows CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install dependencies
+        run: |
+          $env:VOTAKE_PYTHON = (Get-Command python).Source
+          .\setup.cmd
+      - name: Check JavaScript syntax
+        run: |
+          Get-ChildItem vocaltake/static -Filter *.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Run smoke tests
+        run: .\.venv\Scripts\python.exe -m unittest discover -s tests -v
