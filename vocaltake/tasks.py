@@ -86,9 +86,11 @@ def job_public(job: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def running_jobs(pid: Optional[str] = None) -> List[Dict[str, Any]]:
+    """正在运行或排队中的任务（排队也算，避免重复提交）。"""
     with JOBS_LOCK:
         return [dict(job) for job in JOBS.values()
-                if job.get("status") == "running" and (pid is None or job.get("sid") == pid)]
+                if job.get("status") in ("running", "queued")
+                and (pid is None or job.get("sid") == pid)]
 
 
 def cancel_job(jid: str) -> Dict[str, Any]:
@@ -96,10 +98,17 @@ def cancel_job(jid: str) -> Dict[str, Any]:
         job = JOBS.get(jid)
         if job is None:
             return {"ok": False, "error": "任务不存在"}
-        if job.get("status") != "running":
+        if job.get("status") not in ("running", "queued"):
             return {"ok": True, "job": job_public(job)}
+        was_queued = job.get("status") == "queued"
         job.update(status="cancelled", msg="已取消", error=None, updated=time.time())
-        proc = job.get("proc")
+        proc = None if was_queued else job.get("proc")
+    if was_queued:
+        with SEP_LOCK:
+            if jid in SEP_QUEUE:
+                SEP_QUEUE.remove(jid)
+            SEP_MODELS.pop(jid, None)
+        _refresh_queue_positions()
     if proc is not None and proc.poll() is None:
         try:
             proc.kill()
@@ -256,7 +265,11 @@ def separate_worker(jid: str, sid: str, model: str = DEMUCS_MODEL) -> None:
             "-d", "cuda" if (GPU or external_cuda(interpreter)) else "cpu",
             str(input_audio),
         ]
+        # 限制子进程的线程数：demucs 默认会把所有核心占满，开着别的应用会明显卡顿
+        threads = max(2, min(8, (os.cpu_count() or 4) // 2))
         env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
+                   OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads),
+                   OPENBLAS_NUM_THREADS=str(threads), NUMEXPR_NUM_THREADS=str(threads),
                    PATH=f"{Path(FFMPEG).parent}{os.pathsep}{os.environ.get('PATH', '')}")
         proc = subprocess.Popen(
             command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
@@ -331,17 +344,86 @@ def separate_worker(jid: str, sid: str, model: str = DEMUCS_MODEL) -> None:
         job_update(jid, proc=None)
 
 
+# ---------------------------------------------------------------- 分离队列
+# demucs 单个任务就会吃满显卡/CPU 和一大块内存，多首一起跑会让整台电脑卡死，
+# 所以这里做串行队列：同一时刻只跑一个分离任务，其余排队。
+
+SEP_QUEUE: List[str] = []
+SEP_MODELS: Dict[str, str] = {}
+SEP_LOCK = threading.Lock()
+SEP_ACTIVE: Optional[str] = None
+
+
+def _refresh_queue_positions() -> None:
+    """把排队任务的提示刷新成「排队中 · 前面还有 N 首」。"""
+    with SEP_LOCK:
+        waiting = [jid for jid in SEP_QUEUE if JOBS.get(jid, {}).get("status") == "queued"]
+        active = SEP_ACTIVE
+    for index, jid in enumerate(waiting):
+        if index == 0 and active is None:
+            msg = "排队中 · 马上开始"
+        else:
+            msg = f"排队中 · 前面还有 {index + (1 if active else 0)} 首"
+        job_update(jid, status="queued", pct=0.0, msg=msg)
+
+
+def queue_info() -> Dict[str, Any]:
+    with SEP_LOCK:
+        waiting = len([jid for jid in SEP_QUEUE if JOBS.get(jid, {}).get("status") == "queued"])
+        return {"active": SEP_ACTIVE, "queued": waiting}
+
+
+def _run_separation(jid: str, sid: str, model: str) -> None:
+    try:
+        separate_worker(jid, sid, model)
+    finally:
+        with SEP_LOCK:
+            global SEP_ACTIVE
+            if SEP_ACTIVE == jid:
+                SEP_ACTIVE = None
+            SEP_MODELS.pop(jid, None)
+        _refresh_queue_positions()
+        _next_separation()
+
+
+def _next_separation() -> None:
+    """有空位时从队列里取出下一个任务开跑。"""
+    with SEP_LOCK:
+        global SEP_ACTIVE
+        if SEP_ACTIVE is not None:
+            return
+        while SEP_QUEUE:
+            jid = SEP_QUEUE.pop(0)
+            job = JOBS.get(jid)
+            if not job or job.get("status") != "queued":
+                SEP_MODELS.pop(jid, None)
+                continue
+            SEP_ACTIVE = jid
+            sid = job.get("sid") or ""
+            model = SEP_MODELS.get(jid, DEMUCS_MODEL)
+            job_update(jid, status="running", pct=0.0, msg="准备音轨")
+            LOG.info("开始分离任务 %s（队列还剩 %d）", jid, len(SEP_QUEUE))
+            threading.Thread(target=_run_separation, args=(jid, sid, model), daemon=True).start()
+            break
+    _refresh_queue_positions()
+
+
 def start_separation(sid: str, model: str = DEMUCS_MODEL) -> str:
-    """为曲目创建（或复用）伴奏分离任务，返回 job id。"""
+    """为曲目创建（或复用）伴奏分离任务，返回 job id。真正开跑由队列调度。"""
     if model not in DEMUCS_MODELS:
         model = DEMUCS_MODEL
     with SONG_LOCK:
-        read_meta(sid)
+        meta = read_meta(sid)
         for job in running_jobs(sid):
             if job.get("kind") == "separate":
                 return job["id"]
-        jid = new_job("separate", read_meta(sid).get("title", ""), sid)
-        threading.Thread(target=separate_worker, args=(jid, sid, model), daemon=True).start()
+        jid = new_job("separate", meta.get("title", ""), sid)
+        job_update(jid, status="queued", pct=0.0, msg="排队中")
+        with SEP_LOCK:
+            SEP_QUEUE.append(jid)
+            SEP_MODELS[jid] = model
+    _refresh_queue_positions()
+    _next_separation()
     return jid
 
 
@@ -458,6 +540,6 @@ def start_music_sync(audio_dir: Optional[str] = None, lyrics_dir: Optional[str] 
 __all__ = [
     "JOBS", "JOBS_LOCK", "GPU", "GPU_NAME", "GPU_READY", "cancel_job", "detect_gpu",
     "gpu_ready", "job_done", "job_fail", "job_public", "job_update", "new_job",
-    "running_jobs", "start_gpu_probe", "start_music_sync", "start_separation",
+    "running_jobs", "queue_info", "start_gpu_probe", "start_music_sync", "start_separation",
     "sync_music_worker", "SYNC_STATE", "SYNC_LOCK",
 ]

@@ -249,7 +249,8 @@ function coverHTML(song, extraClass = '') {
 }
 function jobText(song) {
   const job = jobs.get(song.id);
-  if (!job) return song.has_stems ? '' : '';
+  if (!job) return '';
+  if (String(job.msg || '').startsWith('排队')) return '排队中';
   const pct = Math.max(0, Math.min(100, Math.round(job.pct || 0)));
   return pct > 0 ? `分离 ${pct}%` : '分离中';
 }
@@ -726,10 +727,17 @@ function updateBatchProgress() {
     el.textContent = '';
     return;
   }
-  const pcts = ids.map(id => jobs.get(id)?.pct || 0);
-  const avg = Math.round(pcts.reduce((sum, value) => sum + value, 0) / pcts.length);
+  const running = ids.filter(id => !String(jobs.get(id)?.msg || '').startsWith('排队'));
+  const queued = ids.length - running.length;
+  const pcts = running.map(id => jobs.get(id)?.pct || 0);
+  const avg = pcts.length
+    ? Math.round(pcts.reduce((sum, value) => sum + value, 0) / pcts.length)
+    : 0;
   el.hidden = false;
-  el.textContent = `分离中 ${ids.length} 首 · ${avg}%`;
+  const parts = [];
+  if (running.length) parts.push(`分离中 ${running.length} 首 · ${avg}%`);
+  if (queued) parts.push(`排队 ${queued} 首`);
+  el.textContent = parts.join(' · ');
 }
 function renderLibrary() {
   const entries = filteredSongs();
@@ -2893,7 +2901,7 @@ async function separateSelected() {
   }
   refreshJobPills();
   kickJobs();
-  if (started) toast(`已开始分离 ${started} 首，进度会显示在列表里`);
+  if (started) toast(`已加入分离队列 ${started} 首，一次只跑一首，不会拖慢电脑`);
 }
 async function uploadVideo(file) {
   if (!current || !file) return;

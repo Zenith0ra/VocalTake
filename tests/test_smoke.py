@@ -5,6 +5,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import contextmanager
@@ -158,6 +159,46 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(status, 404)
             status, _, _ = _request(f"{base}/api/jobs/unknown", "DELETE")
             self.assertEqual(status, 404)
+
+
+class SeparationQueueTests(unittest.TestCase):
+    """多首一起分离时只能有一个任务真正在跑，否则会把整机拖死。"""
+
+    def test_separation_runs_one_at_a_time(self):
+        from vocaltake import tasks
+
+        running = 0
+        peak = 0
+        order = []
+        lock = threading.Lock()
+
+        def fake_worker(jid, sid, model=tasks.DEMUCS_MODEL):
+            nonlocal running, peak
+            with lock:
+                running += 1
+                peak = max(peak, running)
+                order.append(sid)
+            time.sleep(0.15)
+            with lock:
+                running -= 1
+            tasks.job_done(jid, "完成")
+
+        original_worker = tasks.separate_worker
+        original_meta = tasks.read_meta
+        tasks.separate_worker = fake_worker
+        tasks.read_meta = lambda sid: {"title": sid, "file": "clip.wav"}
+        try:
+            jobs = [tasks.start_separation(f"{index:012x}") for index in range(4)]
+            deadline = time.time() + 15
+            while time.time() < deadline and tasks.running_jobs():
+                time.sleep(0.05)
+        finally:
+            tasks.separate_worker = original_worker
+            tasks.read_meta = original_meta
+
+        self.assertEqual(peak, 1, "同时运行了多个分离任务")
+        self.assertEqual([job["status"] for job in map(tasks.JOBS.get, jobs)], ["done"] * 4)
+        self.assertEqual(len(order), 4, "有任务没有跑到")
 
 
 class ToolchainTests(unittest.TestCase):

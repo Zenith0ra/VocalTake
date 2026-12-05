@@ -104,6 +104,7 @@ from .tasks import (
     cancel_job,
     gpu_ready,
     job_public,
+    queue_info,
     running_jobs,
     start_gpu_probe,
     start_music_sync,
@@ -279,7 +280,7 @@ def api_library_sync_start(payload: Optional[Dict[str, Any]] = None):
 
 @app.get("/api/jobs")
 def api_jobs():
-    return {"jobs": [job_public(job) for job in running_jobs()]}
+    return {"jobs": [job_public(job) for job in running_jobs()], "queue": queue_info()}
 
 
 # ---------------------------------------------------------------- 分离环境按需安装
