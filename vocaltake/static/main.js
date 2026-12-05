@@ -585,7 +585,13 @@ function renderServerStatus(isConnected) {
   dot.className = 'engine-dot online';
   $('engineTitle').textContent = '本机录音棚';
   const gpuName = (serverInfo.gpu_name || '').replace(/^NVIDIA\s+/i, '');
-  if (serverInfo.gpu_ready) {
+  if (serverInfo.demucs === false) {
+    // 只有 exe、没有 Python 分离环境时，别谎报“GPU 加速中”
+    $('engineText').textContent = '未安装分离环境';
+    $('statEngine').textContent = '—';
+    $('statEngineNote').textContent = gpuName ? `${gpuName} · 需要安装 demucs` : '需要安装 demucs';
+    $('engineStatus').textContent = gpuName ? `${gpuName} · 未安装分离环境` : '未安装分离环境';
+  } else if (serverInfo.gpu_ready) {
     $('engineText').textContent = 'GPU 加速中';
     $('statEngine').textContent = 'GPU';
     $('statEngineNote').textContent = gpuName || 'CUDA 加速';

@@ -20,6 +20,14 @@
 2. 想从桌面启动，双击 `create_shortcut.cmd`，会在桌面放一个「录唱间」快捷方式。
 3. 伴奏分离需要本机的 PyTorch + Demucs：先运行一次 `setup.cmd` 把依赖装进 `.venv`，exe 会自动找到它。如果分离环境在别处，把那个环境里的 `python.exe` 写进环境变量 `VOTAKE_PYTHON` 即可。
 
+### 换一台电脑
+
+只把 `VocalTake.exe` 拷过去就能打开：运行时、FFmpeg 和前端都在包里，**不需要装 Python**。需要知道的三点：
+
+- 需要 Windows 10 1903+ / Windows 11（64 位）和 WebView2 运行时。Windows 11 自带；Windows 10 只要装过 Edge 就有。exe 没有代码签名，第一次运行 Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
+- 首次启动会先解压到临时目录，本机实测 3 秒左右出窗口；曲库和录音会在 exe 旁边新建 `data/`、`recordings/`。
+- **伴奏分离不能只靠 exe**：Demucs + PyTorch 有 2–4 GB，没有打进包。新电脑上没装分离环境时，界面会显示「未安装分离环境」，播放、录音、混音导出照常可用；想分离就在那台机器上跑一次 `setup.cmd`（有 NVIDIA 显卡时 `setup.cmd --cuda` 会装 CUDA 版），或把现成的 Python 环境路径写进 `VOTAKE_PYTHON`。分离模型首次使用时会自动下载。
+
 自己重新打包：
 
 ```powershell
