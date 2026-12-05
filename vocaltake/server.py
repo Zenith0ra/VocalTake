@@ -34,6 +34,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config
+from . import provision
 from .config import (
     MUSIC_DIRS_FROM_ENV,
     AUDIO_EXT,
@@ -279,6 +280,29 @@ def api_library_sync_start(payload: Optional[Dict[str, Any]] = None):
 @app.get("/api/jobs")
 def api_jobs():
     return {"jobs": [job_public(job) for job in running_jobs()]}
+
+
+# ---------------------------------------------------------------- 分离环境按需安装
+
+
+@app.get("/api/separation/status")
+def api_separation_status():
+    return provision.status()
+
+
+@app.post("/api/separation/install")
+def api_separation_install(payload: Optional[Dict[str, Any]] = None):
+    data = payload or {}
+    if provision.status().get("running"):
+        raise HTTPException(409, "正在安装，请稍候")
+    mirror = data.get("mirror") or os.environ.get("VOTAKE_PIP_INDEX") or None
+    return provision.start(mirror=mirror)
+
+
+@app.post("/api/separation/cancel")
+def api_separation_cancel():
+    provision.cancel()
+    return provision.status()
 
 
 @app.post("/api/system/pick-folder")

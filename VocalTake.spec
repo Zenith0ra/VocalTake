@@ -3,10 +3,9 @@
 
 用法：build_exe.cmd  或  .venv\\Scripts\\python.exe -m PyInstaller VocalTake.spec
 
-打包内容：Python 运行时 + 后端模块 + 前端 static/ + bin/ffmpeg.exe。
-伴奏分离（demucs）体积大、且需要 torch，不放进来；运行时会在本机找
-一个装了 demucs 的 Python（VOTAKE_PYTHON / exe 旁的 runtime\\python.exe /
-PATH 里的 python）。
+打包内容：Python 运行时 + 后端模块 + 前端 static/ + bin/ffmpeg.exe + vendor/uv.exe。
+伴奏分离（demucs + torch）体积大，不放进来：第一次用到分离时，程序会用
+uv.exe 下载便携 Python 3.12 与 torch/demucs 装到 exe 旁边的 runtime/ 目录。
 """
 from pathlib import Path
 
@@ -24,6 +23,11 @@ datas = [
     ("vocaltake/static", "static"),
     (str(ffmpeg), "bin"),
 ]
+# uv.exe 是首次安装分离环境时用的下载器（30 MB，没有它就得让用户自己装 Python）。
+# 这里放进去，安装时只下载 CPython + torch + demucs。
+uv = Path("vendor/uv.exe")
+if uv.exists():
+    datas.append((str(uv), "vendor"))
 # pywebview 需要它自带的 WebView2 互操作 DLL，pythonnet 需要 Python.Runtime.dll
 datas += collect_data_files("webview")
 datas += collect_data_files("pythonnet")

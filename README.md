@@ -14,11 +14,13 @@
 
 ## 双击即用的 exe
 
-想省掉命令行的话，可以直接用打包好的 `VocalTake.exe`（约 108 MB，自带 Python 运行时和 FFmpeg）：
+想省掉命令行的话，可以直接用打包好的 `VocalTake.exe`（约 123 MB，自带 Python 运行时、FFmpeg 和分离环境的下载器）：
 
 1. 双击 `VocalTake.exe`。窗口没有系统标题栏，最小化 / 最大化 / 关闭和拖动都在应用顶部那条栏上（按住顶部栏拖动就是移动窗口，双击可以最大化 / 还原，四边四角可以拖拽改变大小）。曲库、录音与日志会生成在 exe 同一层目录里，所以把 exe 放在项目根目录就能直接沿用现有的 `data/` 和 `recordings/`。
 2. 想从桌面启动，双击 `create_shortcut.cmd`，会在桌面放一个「录唱间」快捷方式。
-3. 伴奏分离需要本机的 PyTorch + Demucs：先运行一次 `setup.cmd` 把依赖装进 `.venv`，exe 会自动找到它。如果分离环境在别处，把那个环境里的 `python.exe` 写进环境变量 `VOTAKE_PYTHON` 即可。
+3. 伴奏分离要 PyTorch + Demucs（装好约 600 MB），没有塞进 exe：第一次点「分离伴奏」时会问你要不要装，点「现在安装」就自动下载便携 Python 3.12 和 CPU 版 torch/demucs（约 120 MB 下载 / 约 600 MB 落盘），装到 exe 旁边的 `runtime\` 里，装完自动继续分离。安装进度在「设置 → 本机文件 → 伴奏分离环境」里能看到；删掉 `runtime\` 就等于卸载。
+   - 想先装一份 CUDA 版、或者机器上已经有装了 demucs 的 Python，把 `python.exe` 路径写进环境变量 `VOTAKE_PYTHON`，程序会优先用它。
+   - 下载慢的话，把 PyPI 镜像写进 `VOTAKE_PIP_INDEX`（如 `https://pypi.tuna.tsinghua.edu.cn/simple`）。
 
 ### 换一台电脑
 
@@ -26,7 +28,7 @@
 
 - 需要 Windows 10 1903+ / Windows 11（64 位）和 WebView2 运行时。Windows 11 自带；Windows 10 只要装过 Edge 就有。exe 没有代码签名，第一次运行 Windows 可能提示「已保护你的电脑」，点「更多信息 → 仍要运行」。
 - 首次启动会先解压到临时目录，本机实测 3 秒左右出窗口；曲库和录音会在 exe 旁边新建 `data/`、`recordings/`。
-- **伴奏分离不能只靠 exe**：Demucs + PyTorch 有 2–4 GB，没有打进包。新电脑上没装分离环境时，界面会显示「未安装分离环境」，播放、录音、混音导出照常可用；想分离就在那台机器上跑一次 `setup.cmd`（有 NVIDIA 显卡时 `setup.cmd --cuda` 会装 CUDA 版），或把现成的 Python 环境路径写进 `VOTAKE_PYTHON`。分离模型首次使用时会自动下载。
+- **伴奏分离要联网装一次**：Demucs + PyTorch 有 1–4 GB，没有打进包。新电脑上第一次分离会提示下载分离环境（约 120 MB 下载 / 约 600 MB 落盘，装到 exe 旁的 `runtime\`），之后离线可用；分离模型（htdemucs_ft）首次使用时也会自动下载。不想装就把现成 Python 环境的路径写进 `VOTAKE_PYTHON`。
 
 自己重新打包：
 
@@ -34,7 +36,7 @@
 .\build_exe.cmd
 ```
 
-产物在 `dist\VocalTake.exe`。打包配置在 `VocalTake.spec`：前端 `static/` 和 `bin/ffmpeg.exe` 会一起塞进 exe，入口脚本是 `run_app.py`。
+产物在 `dist\VocalTake.exe`。打包配置在 `VocalTake.spec`：前端 `static/`、`bin/ffmpeg.exe` 和 `vendor/uv.exe` 会一起塞进 exe，入口脚本是 `run_app.py`。`build_exe.cmd` 会自动把 `.venv` 或 PATH 里的 `uv.exe` 复制到 `vendor/`（没有也能打，只是首次安装分离环境时要现下）。
 
 ## 安装和运行
 

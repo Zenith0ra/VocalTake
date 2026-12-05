@@ -3544,6 +3544,33 @@ body.offline .view { display: none !important; }
   word-break: break-all;
 }
 .path-hint.is-warn { color: var(--danger); }
+.provision-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.provision-state {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.provision-state.is-warn { color: var(--danger); }
+.provision-bar {
+  position: relative;
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 99px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.provision-bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--primary), var(--primary-soft));
+  transition: width .45s ease;
+}
 .settings-panels { display: block; }
 .settings-panel { min-height: 0; }
 

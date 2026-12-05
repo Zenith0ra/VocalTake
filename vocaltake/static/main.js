@@ -218,14 +218,15 @@ async function api(path, options) {
 const guard = promise => Promise.resolve(promise).catch(error => toast(error.message || '操作失败', 'error'));
 const run = action => (...args) => guard(Promise.resolve().then(() => action(...args)));
 
-function toast(message, type = 'ok') {
+function toast(message, type = 'ok', sticky = false) {
   const element = $('toast');
   clearTimeout(toastTimer);
   $('toastText').textContent = message;
   element.classList.toggle('error', type === 'error');
   element.querySelector('.toast-icon').innerHTML = icon(type === 'error' ? 'alert' : 'checkCircle');
   element.classList.add('show');
-  toastTimer = setTimeout(() => element.classList.remove('show'), 4200);
+  // sticky：下载安装这种长时间任务，进度条一直挂着，直到主动收掉
+  if (!sticky) toastTimer = setTimeout(() => element.classList.remove('show'), 4200);
 }
 
 function paletteFor(song) {
@@ -589,7 +590,7 @@ function renderServerStatus(isConnected) {
     // 只有 exe、没有 Python 分离环境时，别谎报“GPU 加速中”
     $('engineText').textContent = '未安装分离环境';
     $('statEngine').textContent = '—';
-    $('statEngineNote').textContent = gpuName ? `${gpuName} · 需要安装 demucs` : '需要安装 demucs';
+    $('statEngineNote').textContent = gpuName ? `${gpuName} · 分离环境可一键下载` : '分离环境可一键下载';
     $('engineStatus').textContent = gpuName ? `${gpuName} · 未安装分离环境` : '未安装分离环境';
   } else if (serverInfo.gpu_ready) {
     $('engineText').textContent = 'GPU 加速中';
@@ -605,7 +606,7 @@ function renderServerStatus(isConnected) {
     $('engineStatus').textContent = serverInfo.gpu ? 'GPU 加速（CUDA）' : (gpuName ? `CPU 模式 · 检测到 ${gpuName}` : 'CPU 模式');
   }
   $('modelStatus').textContent = !serverInfo.demucs
-    ? '需要安装 demucs（见 README）'
+    ? '未安装 · 到「本机文件」里一键下载'
     : serverInfo.model_ready ? '分离模型已就绪' : '首次分离时自动下载';
 }
 function renderHome() {
@@ -1123,7 +1124,7 @@ function renderSettings() {
   $('settingsVolumeValue').textContent = prefs.volume + '%';
   paintRange($('settingsVolume'));
   $('autoNext').checked = Boolean(prefs.auto_next);
-  const latency = clamp(Number(prefs.latency_ms) || 0, 0, 400);
+  const latency = clamp(Number(prefs.latency_ms) || 0, 0, 500);
   $('latency').value = latency;
   $('latencyValue').textContent = `${latency} ms`;
   paintRange($('latency'));
@@ -1131,6 +1132,7 @@ function renderSettings() {
   paintFolderSetting('lyricsDir', 'lyricsDirHint', prefs.lyrics_dir, '音乐文件夹/歌词');
   renderServerStatus();
   void renderCacheStatus();
+  void refreshProvision();
 }
 
 /* 缓存面板：只在打开设置页时统计一次，清理后立刻刷新 */
@@ -2726,12 +2728,7 @@ async function separate() {
   if (!id) return;
   if (serverInfo.demucs === false) {
     $('separationDialog').close();
-    await confirmAction(
-      '还差伴奏分离环境',
-      '当前电脑上没有找到装了 demucs 的 Python，所以暂时不能自动分离伴奏。'
-        + '双击应用目录里的 setup.cmd 安装一次即可；如果 demucs 已经装在别的虚拟环境里，'
-        + '把那个环境里的 python.exe 路径写进环境变量 VOTAKE_PYTHON，再重新打开应用。',
-    );
+    await ensureSeparationEnv(() => openSeparate(id));
     return;
   }
   const model = document.querySelector('input[name="model"]:checked')?.value || 'htdemucs';
@@ -2748,10 +2745,136 @@ async function separate() {
     toast('伴奏分离失败：' + error.message, 'error');
   }
 }
+/* ---- 分离环境按需安装（Demucs 的 PyTorch 太大，第一次用到时再下） ---- */
+let provBusy = false;
+let provPoll = 0;
+
+function paintProvision(state) {
+  const label = $('provState');
+  const hint = $('provHint');
+  const bar = $('provBar');
+  const button = $('provInstall');
+  if (!label) return;
+  const ready = Boolean(state?.ready) || serverInfo.demucs !== false;
+  bar.hidden = !state?.running;
+  if (bar.hidden) bar.querySelector('i').style.width = '0%';
+  else bar.querySelector('i').style.width = `${Math.max(2, state.pct || 0)}%`;
+  if (state?.running) {
+    button.disabled = true;
+    button.innerHTML = `${icon('refresh')}安装中 ${Math.round(state.pct || 0)}%`;
+    label.textContent = state.stage || '正在安装…';
+    hint.textContent = '正在下载，可以继续用其它功能；装完会自己继续。';
+    return;
+  }
+  button.disabled = false;
+  if (state?.error) {
+    button.innerHTML = `${icon('download')}重新安装`;
+    label.textContent = state.error;
+    label.classList.add('is-warn');
+    hint.textContent = '检查网络后重试；也可以把已有的 python.exe 写进环境变量 VOTAKE_PYTHON。';
+    return;
+  }
+  label.classList.remove('is-warn');
+  button.innerHTML = ready ? `${icon('refresh')}重新安装` : `${icon('download')}下载安装`;
+  if (ready) {
+    label.textContent = `已就绪 · ${state?.size || '已安装'}`;
+    hint.textContent = '伴奏分离可以用了：在点歌台点「分离伴奏」或演唱间的「曲目资源」。';
+  } else {
+    label.textContent = '未安装';
+    hint.textContent = '下载约 120 MB、占约 600 MB（PyTorch + Demucs），装一次以后都能用。';
+  }
+}
+
+async function refreshProvision() {
+  try {
+    const state = await api('/api/separation/status');
+    paintProvision(state);
+    return state;
+  } catch {
+    return null;
+  }
+}
+
+function stopProvisionWatch() {
+  if (provPoll) { clearTimeout(provPoll); provPoll = 0; }
+  provBusy = false;
+}
+
+async function watchProvision(onDone) {
+  if (provBusy) return;
+  provBusy = true;
+  let failures = 0;
+  const tick = async () => {
+    const state = await refreshProvision();
+    if (!state) {
+      failures += 1;
+      if (failures < 8) { provPoll = setTimeout(tick, 1600); return; }
+      stopProvisionWatch();
+      toast('读取安装进度失败', 'error');
+      return;
+    }
+    failures = 0;
+    if (serverInfo.demucs !== true && state.ready) {
+      serverInfo.demucs = true;
+      await reloadData({ fallbackSelect: false });
+      renderServerStatus();
+      renderSettings();
+      renderControls();
+    }
+    if (state.running) {
+      toast(`正在安装分离环境 ${Math.round(state.pct || 0)}%${state.stage ? ' · ' + state.stage : ''}`, 'ok', true);
+      if ($('separationStatus') && current) {
+        $('separationStatus').textContent = `分离环境安装中 · ${Math.round(state.pct || 0)}%`;
+      }
+      provPoll = setTimeout(tick, 1200);
+      return;
+    }
+    stopProvisionWatch();
+    if (state.ready || state.done) {
+      toast('伴奏分离环境已就绪');
+      if (onDone) setTimeout(() => void onDone(), 400);
+    } else if (state.error) {
+      toast('安装失败：' + state.error, 'error');
+    }
+  };
+  void tick();
+}
+
+async function startProvision(onDone) {
+  const state = await api('/api/separation/install', { method: 'POST', body: JSON.stringify({}) });
+  paintProvision(state);
+  guard(watchProvision(onDone));
+}
+
+async function ensureSeparationEnv(retry) {
+  const state = await refreshProvision();
+  if (state?.running) { void watchProvision(retry); toast('正在安装分离环境，装完会自动继续'); return; }
+  if (state?.ready) {
+    serverInfo.demucs = true;
+    if (retry) retry();
+    return;
+  }
+  const choice = await chooseAction(
+    '需要先安装伴奏分离环境',
+    '分离伴奏要用 Demucs（PyTorch 神经网络），运行时约 600 MB，所以没有塞进主程序。'
+      + '现在下载安装一次，以后都能直接用；装完会自动继续。',
+    [
+      { label: '现在安装', value: 'install', primary: true },
+      { label: '稍后再说', value: 'cancel' },
+    ],
+  );
+  if (choice !== 'install') return;
+  toast('开始下载分离环境，约 120 MB');
+  await startProvision(retry);
+}
+
 async function separateSelected() {
   const ids = [...selectedSongs].filter(id => songs.has(id) && !songs.get(id).has_stems && !jobs.has(id));
   if (!ids.length) { toast('所选的歌都已经有伴奏了'); return; }
-  if (serverInfo.demucs === false) { toast('这台电脑还没装分离环境，先运行 setup.cmd', 'error'); return; }
+  if (serverInfo.demucs === false) {
+    await ensureSeparationEnv(() => separateSelected());
+    return;
+  }
   if (recording.active()) { toast('先结束录音，再批量分离', 'error'); return; }
   if (changing) { toast('等当前曲目加载完再试', 'error'); return; }
   const model = document.querySelector('input[name="model"]:checked')?.value || 'htdemucs_ft';
@@ -4024,6 +4147,13 @@ function bindStaticEvents() {
     const result = await api('/api/cache/clean', { method: 'POST' });
     toast(result?.removed ? `已清理 ${result.removed} 个缓存文件` : '缓存已经很干净了');
     void renderCacheStatus();
+  })());
+  $('provInstall').onclick = () => guard((async () => {
+    if (provBusy) { toast('正在安装，请稍候'); return; }
+    const state = await refreshProvision();
+    if (state?.running) { void watchProvision(); return; }
+    toast('开始下载分离环境，约 120 MB');
+    await startProvision();
   })());
   $('retry').onclick = () => { $('connectionError').hidden = true; document.body.classList.remove('offline'); guard(boot()); };
 

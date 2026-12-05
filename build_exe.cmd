@@ -10,7 +10,7 @@ if not exist ".venv\Scripts\python.exe" (
 )
 
 set PY=".venv\Scripts\python.exe"
-echo [1/3] 检查打包工具...
+echo [1/4] 检查打包工具...
 %PY% -c "import PyInstaller" 2>nul
 if errorlevel 1 (
   echo 安装 PyInstaller / pywebview / pythonnet...
@@ -28,11 +28,28 @@ if not exist "bin\ffmpeg.exe" (
   )
 )
 
-echo [2/3] 清理旧的构建产物...
+echo [2/4] 准备配套的 uv.exe（首次安装分离环境用）...
+if not exist "vendor\uv.exe" (
+  if exist ".venv\Scripts\uv.exe" (
+    mkdir vendor 2>nul
+    copy /y ".venv\Scripts\uv.exe" "vendor\uv.exe" >nul
+  ) else (
+    where uv >nul 2>nul
+    if not errorlevel 1 (
+      mkdir vendor 2>nul
+      for /f "delims=" %%i in ('where uv') do copy /y "%%i" "vendor\uv.exe" >nul
+    )
+  )
+)
+if not exist "vendor\uv.exe" (
+  echo [提示] 没有找到 uv.exe：打出来的 exe 会在第一次分离时自己下载它。
+)
+
+echo [3/4] 清理旧的构建产物...
 if exist build rmdir /s /q build
 if exist dist\VocalTake.exe del /q dist\VocalTake.exe
 
-echo [3/3] 开始打包（大约 1-3 分钟）...
+echo [4/4] 开始打包（大约 1-3 分钟）...
 %PY% -m PyInstaller VocalTake.spec --noconfirm --clean
 if errorlevel 1 (
   echo [错误] 打包失败，请查看上面的输出。

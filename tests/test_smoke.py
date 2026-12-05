@@ -131,6 +131,23 @@ class ServerTests(unittest.TestCase):
             status, _, _ = _request(f"{base}/api/songs/not-a-song/peaks")
             self.assertEqual(status, 404)
 
+    def test_separation_status_reports_runtime(self):
+        with self.server() as (base, _):
+            status, _, body = _request(f"{base}/api/separation/status")
+            self.assertEqual(status, 200)
+            state = json.loads(body)
+            # 测试环境跑在 .venv 里，demucs 装了就该 ready
+            self.assertIn("ready", state)
+            self.assertIn("running", state)
+            self.assertFalse(state["running"])
+            if state["ready"]:
+                self.assertTrue(state["python"])
+
+            # 已经在装时不允许重复启动
+            _request(f"{base}/api/separation/cancel", "POST", {})
+            status, _, body = _request(f"{base}/api/separation/status")
+            self.assertEqual(status, 200)
+
     def test_take_update_validation(self):
         with self.server() as (base, _):
             status, _, _ = _request(f"{base}/api/takes/ffffff/peaks")

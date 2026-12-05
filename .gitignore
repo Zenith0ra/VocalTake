@@ -29,3 +29,6 @@ Desktop.ini
 # 打包产物
 /VocalTake.exe
 
+# 首次安装分离环境时下载的 uv / 便携 Python
+/vendor/
+/runtime/

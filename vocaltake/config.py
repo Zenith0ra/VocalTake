@@ -109,6 +109,13 @@ _DEMUCS_PYTHON: Optional[str] = None
 _DEMUCS_PYTHON_CHECKED = False
 
 
+def reset_demucs_lookup() -> None:
+    """装完分离环境后清掉缓存，让下一次查找能看到新的解释器。"""
+    global _DEMUCS_PYTHON, _DEMUCS_PYTHON_CHECKED
+    _DEMUCS_PYTHON = None
+    _DEMUCS_PYTHON_CHECKED = False
+
+
 def python_for_demucs() -> Optional[str]:
     """找一个装了 demucs 的 Python 解释器。
 
@@ -129,7 +136,13 @@ def python_for_demucs() -> Optional[str]:
     configured = os.environ.get("VOTAKE_PYTHON")
     if configured:
         candidates.append([configured])
-    for relative in ("runtime/python.exe", "python/python.exe", ".venv/Scripts/python.exe"):
+    for relative in (
+        "runtime/venv/Scripts/python.exe",
+        "runtime/Scripts/python.exe",
+        "runtime/python.exe",
+        "python/python.exe",
+        ".venv/Scripts/python.exe",
+    ):
         candidates.append([str(ROOT / relative)])
     launcher = shutil.which("py.exe")
     if launcher:
