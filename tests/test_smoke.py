@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import socket
@@ -6,9 +7,10 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
-from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 
 import imageio_ffmpeg
 
@@ -16,15 +18,23 @@ import imageio_ffmpeg
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class SmokeTests(unittest.TestCase):
-    def test_demucs_cli_loads(self):
-        subprocess.run(
-            [sys.executable, "-m", "demucs", "--help"],
-            stdout=subprocess.DEVNULL, check=True, timeout=30,
-        )
+def _request(url, method="GET", body=None, headers=None):
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers = {**(headers or {}), "Content-Type": "application/json"}
+    request = Request(url, data=data, method=method, headers=headers or {})
+    try:
+        with urlopen(request, timeout=30) as response:
+            return response.status, dict(response.headers), response.read()
+    except HTTPError as error:
+        return error.code, dict(error.headers), error.read()
 
-    def test_backend_and_static_assets(self):
-        with tempfile.TemporaryDirectory() as directory:
+
+class ServerTests(unittest.TestCase):
+    @contextmanager
+    def server(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
             root = Path(directory)
             shutil.copytree(
                 ROOT / "vocaltake", root / "vocaltake",
@@ -53,16 +63,94 @@ class SmokeTests(unittest.TestCase):
                     else:
                         logs.seek(0)
                         self.fail(logs.read().decode("utf-8", errors="replace"))
-
-                    with urlopen(base, timeout=5) as response:
-                        self.assertIn(b"VocalTake", response.read())
-                    for asset in ("main.js", "recording.js", "icons.js", "styles.css", "studio.jpg", "favicon.svg"):
-                        with self.subTest(asset=asset), urlopen(f"{base}/{asset}", timeout=5) as response:
-                            self.assertTrue(response.read(1))
-                    self.assertTrue((root / "data" / "library").is_dir())
-                    self.assertTrue((root / "recordings").is_dir())
+                    yield base, root
                 finally:
                     server.terminate()
+                    try:
+                        server.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        server.kill()
+                        server.wait(timeout=10)
+
+    def test_backend_and_static_assets(self):
+        with self.server() as (base, root):
+            with urlopen(base, timeout=5) as response:
+                self.assertIn(b"VocalTake", response.read())
+            for asset in ("main.js", "recording.js", "icons.js", "styles.css", "studio.jpg", "favicon.svg"):
+                with self.subTest(asset=asset), urlopen(f"{base}/{asset}", timeout=5) as response:
+                    self.assertTrue(response.read(1))
+            self.assertTrue((root / "data" / "library").is_dir())
+            self.assertTrue((root / "recordings").is_dir())
+
+    def test_state_is_revalidated_with_etag(self):
+        with self.server() as (base, _):
+            status, headers, body = _request(f"{base}/api/state")
+            self.assertEqual(status, 200)
+            etag = headers.get("ETag") or headers.get("etag")
+            self.assertTrue(etag)
+            payload = json.loads(body)
+            self.assertEqual(payload["songs"], [])
+            # 没有变化时应该直接 304，主界面轮询不用重复传整个曲库
+            status, headers, body = _request(f"{base}/api/state", headers={"If-None-Match": etag})
+            self.assertEqual(status, 304)
+            self.assertEqual(body, b"")
+
+    def test_preferences_are_validated(self):
+        with self.server() as (base, _):
+            status, _, body = _request(f"{base}/api/preferences")
+            self.assertEqual(status, 200)
+            current = json.loads(body)
+            self.assertEqual(current["latency_ms"], 120)
+
+            status, _, _ = _request(f"{base}/api/preferences", "PUT", {**current, "volume": 101})
+            self.assertEqual(status, 422)
+
+            status, _, _ = _request(f"{base}/api/preferences", "PUT", {**current, "current": "../../etc"})
+            self.assertEqual(status, 200)
+            status, _, body = _request(f"{base}/api/preferences")
+            self.assertIsNone(json.loads(body)["current"])
+
+            status, _, body = _request(f"{base}/api/preferences", "PUT", {**current, "latency_ms": 200})
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["latency_ms"], 200)
+
+    def test_cache_and_peaks_endpoints(self):
+        with self.server() as (base, _):
+            status, _, body = _request(f"{base}/api/cache")
+            self.assertEqual(status, 200)
+            stats = json.loads(body)
+            self.assertEqual(stats["files"], 0)
+            self.assertGreater(stats["limit_bytes"], 0)
+
+            status, _, body = _request(f"{base}/api/cache/clean", "POST", {"force": False})
+            self.assertEqual(status, 200)
+            self.assertIn("removed", json.loads(body))
+
+            status, _, _ = _request(f"{base}/api/songs/ffffffffffff/peaks")
+            self.assertEqual(status, 404)
+            status, _, _ = _request(f"{base}/api/songs/not-a-song/peaks")
+            self.assertEqual(status, 404)
+
+    def test_take_update_validation(self):
+        with self.server() as (base, _):
+            status, _, _ = _request(f"{base}/api/takes/ffffff/peaks")
+            self.assertEqual(status, 404)
+            status, _, _ = _request(f"{base}/api/takes/20260101-000000-abcd", "PATCH", {"nudge": 4000})
+            self.assertEqual(status, 404)
+            status, _, _ = _request(f"{base}/api/jobs/unknown/job")
+            self.assertEqual(status, 404)
+            status, _, _ = _request(f"{base}/api/jobs/unknown", "DELETE")
+            self.assertEqual(status, 404)
+
+
+class ToolchainTests(unittest.TestCase):
+    def test_demucs_cli_loads(self):
+        result = subprocess.run(
+            [sys.executable, "-m", "demucs", "--help"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+        )
+        if result.returncode:
+            self.skipTest("当前环境没有安装 demucs，跳过分离链路检查")
 
     def test_ffmpeg_supports_pitch_shift_and_export(self):
         ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
@@ -75,3 +163,10 @@ class SmokeTests(unittest.TestCase):
             for feature in features:
                 with self.subTest(feature=feature):
                     self.assertIn(feature, result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+

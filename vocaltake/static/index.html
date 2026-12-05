@@ -18,8 +18,8 @@
       } catch (error) { /* 隐私模式下忽略 */ }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=49">
-  <script type="module" src="main.js?v=49"></script>
+  <link rel="stylesheet" href="styles.css?v=58">
+  <script type="module" src="main.js?v=58"></script>
 </head>
 <body>
   <div class="app" id="app">
@@ -50,11 +50,6 @@
       <nav class="sub-nav" aria-label="系统">
         <a class="nav-item" data-nav="settings" href="#/settings"><span class="nav-icon" data-icon="settings"></span><span class="nav-text">设置</span></a>
       </nav>
-
-      <div class="sidebar-foot">
-        <span class="avatar" aria-hidden="true">V</span>
-        <div class="profile"><strong>本地用户</strong><small>作品只保存在本机</small></div>
-      </div>
     </aside>
 
     <main class="main">
@@ -190,10 +185,12 @@
 
           <div class="batch-bar" id="batchBar" hidden>
             <strong class="batch-count" id="batchCount">已选 0 首</strong>
+            <span class="batch-progress" id="batchProgress" hidden></span>
             <div class="batch-actions">
-              <button class="btn btn-sm" id="batchQueue" type="button"><span data-icon="plus"></span>加入队列</button>
-              <button class="btn btn-sm btn-danger" id="batchDelete" type="button"><span data-icon="trash"></span>移出曲库</button>
-              <button class="text-btn" id="batchClear" type="button">取消选择</button>
+              <button class="btn btn-sm btn-ghost" id="batchQueue" type="button"><span data-icon="plus"></span>加入队列</button>
+              <button class="btn btn-sm btn-ghost" id="batchSeparate" type="button"><span data-icon="sparkles"></span>分离伴奏</button>
+              <button class="btn btn-sm btn-quiet-danger" id="batchDelete" type="button"><span data-icon="trash"></span>移出曲库</button>
+              <button class="btn btn-sm btn-plain" id="batchClear" type="button">取消选择</button>
             </div>
           </div>
 
@@ -489,6 +486,10 @@
                   <div class="setting-copy"><strong>自动接唱</strong><span>一首结束后自动播放队列里的下一首。</span></div>
                   <input class="toggle-input" type="checkbox" id="autoNext" checked><span class="toggle-track" aria-hidden="true"></span>
                 </label>
+                <div class="settings-row column">
+                  <div class="setting-copy"><strong>麦克风延迟补偿</strong><span>录到的干声通常比伴奏晚一点，新录的录音会自动提前这么多。已有作品可在作品台微调。</span></div>
+                  <div class="range-field"><input class="range" id="latency" type="range" min="0" max="500" step="10" value="120" aria-label="麦克风延迟补偿"><output id="latencyValue">120 ms</output></div>
+                </div>
               </section>
 
               <section class="settings-panel" id="settings-files" data-settings-panel="files" role="tabpanel" hidden>
@@ -497,9 +498,34 @@
                   <button class="btn" type="button" id="openLibrary"><span data-icon="folder"></span>打开曲库文件夹</button>
                   <button class="btn" type="button" id="openRecordings"><span data-icon="disc"></span>打开录音文件夹</button>
                 </div>
+                <div class="settings-row column">
+                  <div class="settings-row-head"><div><h4>音乐文件夹</h4><p>点歌台的「同步 Music」会从这个文件夹导入歌曲，可以换成任意目录。</p></div></div>
+                  <div class="path-picker">
+                    <input class="input" id="audioDir" type="text" readonly placeholder="未设置">
+                    <button class="btn btn-sm" id="audioDirPick" type="button"><span data-icon="folder"></span>选择</button>
+                    <button class="btn btn-sm btn-plain" id="audioDirReset" type="button">用默认</button>
+                  </div>
+                  <p class="path-hint" id="audioDirHint"></p>
+                </div>
+                <div class="settings-row column">
+                  <div class="settings-row-head"><div><h4>歌词文件夹</h4><p>同步时按「歌手 - 歌名」在这里找同名 .lrc 和译文。</p></div></div>
+                  <div class="path-picker">
+                    <input class="input" id="lyricsDir" type="text" readonly placeholder="未设置">
+                    <button class="btn btn-sm" id="lyricsDirPick" type="button"><span data-icon="folder"></span>选择</button>
+                    <button class="btn btn-sm btn-plain" id="lyricsDirReset" type="button">用默认</button>
+                  </div>
+                  <p class="path-hint" id="lyricsDirHint"></p>
+                </div>
+                <div class="folder-actions">
+                  <button class="btn" type="button" id="syncLibraryNow"><span data-icon="refresh"></span>立即同步</button>
+                </div>
                 <div class="info-list">
                   <div><span>音频引擎</span><strong id="engineStatus">正在检测…</strong></div>
                   <div><span>伴奏分离</span><strong id="modelStatus">正在检测…</strong></div>
+                  <div><span>波形 / 变调缓存</span><strong id="cacheStatus">正在统计…</strong></div>
+                </div>
+                <div class="folder-actions">
+                  <button class="btn" type="button" id="cleanCache"><span data-icon="trash"></span>清理缓存</button>
                 </div>
                 <p class="settings-note">所有处理都在本机完成。关闭窗口后，音频与作品仍保存在你的文件夹里。</p>
               </section>
@@ -721,6 +747,15 @@
               <span class="field-label">人声起点（秒）</span>
               <input class="input" id="delay" type="number" step="0.02" inputmode="decimal">
             </label>
+            <div class="field">
+              <span class="field-label">对齐微调</span>
+              <div class="nudge-row">
+                <button class="icon-btn" id="nudgeBack" type="button" title="人声提前 20ms（双击 100ms）" aria-label="人声提前 20 毫秒"><span data-icon="chevronLeft"></span></button>
+                <output class="nudge-value" id="nudgeValue" aria-live="polite">0 ms</output>
+                <button class="icon-btn" id="nudgeFwd" type="button" title="人声推后 20ms（双击 100ms）" aria-label="人声推后 20 毫秒"><span data-icon="chevronRight"></span></button>
+              </div>
+              <small class="field-hint" id="mixLatencyHint">未做延迟补偿</small>
+            </div>
           </div>
           <div class="export-grid">
             <button class="btn" id="mixWav" type="button"><span data-icon="download"></span>导出 WAV</button>
@@ -862,3 +897,6 @@
   <input type="file" id="lyricsFile" accept=".lrc,.txt" hidden>
 </body>
 </html>
+
+
+

@@ -1,0 +1,4 @@
+# 仅打包 exe 需要的依赖（运行时依赖见 requirements.txt）
+pyinstaller>=6.11
+pywebview>=6.0
+pythonnet>=3.0

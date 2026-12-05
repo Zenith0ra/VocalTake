@@ -9,6 +9,24 @@
 - 同步显示 LRC 歌词和译文，支持本地匹配和在线搜索。
 - 升降调、A/B 循环、麦克风录音和分段补录。
 - 调整人声与伴奏音量，试听混音并导出 WAV 或 MP3。
+- 录音自动补偿麦克风延迟，旧作品可在作品台按 20 ms 微调对齐后再导出。
+- 波形和变调结果缓存在 `data/cache/`，超过上限或太久没用会自动清理，也可在设置里手动清理。
+
+## 双击即用的 exe
+
+想省掉命令行的话，可以直接用打包好的 `VocalTake.exe`（约 108 MB，自带 Python 运行时和 FFmpeg）：
+
+1. 双击 `VocalTake.exe`。曲库、录音与日志会生成在 exe 同一层目录里，所以把 exe 放在项目根目录就能直接沿用现有的 `data/` 和 `recordings/`。
+2. 想从桌面启动，双击 `create_shortcut.cmd`，会在桌面放一个「录唱间」快捷方式。
+3. 伴奏分离需要本机的 PyTorch + Demucs：先运行一次 `setup.cmd` 把依赖装进 `.venv`，exe 会自动找到它。如果分离环境在别处，把那个环境里的 `python.exe` 写进环境变量 `VOTAKE_PYTHON` 即可。
+
+自己重新打包：
+
+```powershell
+.\build_exe.cmd
+```
+
+产物在 `dist\VocalTake.exe`。打包配置在 `VocalTake.spec`：前端 `static/` 和 `bin/ffmpeg.exe` 会一起塞进 exe，入口脚本是 `run_app.py`。
 
 ## 安装和运行
 
@@ -20,14 +38,16 @@
    .\start.cmd
    ```
 
-   安装脚本默认使用 CPU 版 PyTorch。有兼容 NVIDIA 显卡和驱动时，可以运行 `.\setup.cmd --cuda` 安装 CUDA 12.8 版。之后也可双击 `start.cmd` 打开录唱间。
+   安装脚本会自动检测显卡：检测到 NVIDIA 就安装 CUDA 12.8 版 PyTorch，否则装 CPU 版；也可以用 `.\setup.cmd --cuda` 或 `.\setup.cmd --cpu` 强制指定。之后也可双击 `start.cmd` 打开录唱间。
 3. 在点歌台导入歌曲，进入演唱间。录音前请在 Windows 隐私设置中允许桌面应用访问麦克风。
 
 首次安装需要下载 Python 依赖，首次分离伴奏时 Demucs 会下载模型。在线搜索歌词时，搜索词会发送到 [LRCLIB](https://lrclib.net/)。音频处理和录音保存在本机。
 
 ## 本地曲库
 
-手动导入可直接选择文件。使用曲库同步时，默认从当前用户主目录下的 `Music/音频/` 扫描歌曲，从 `Music/歌词/` 匹配歌词。可在 PowerShell 里指定自己的目录，再启动应用：
+手动导入可直接选择文件。曲库同步（批量导入）可以在「设置 → 本机文件」里直接选择音频文件夹和歌词文件夹，点「立即同步这两个文件夹」就会批量导入；点歌台的「同步 Music」按钮会用这里选定的目录。
+
+不通过界面时，也可以用环境变量指定默认目录：
 
 ```powershell
 $env:VOTAKE_MUSIC_DIR = 'D:\Music'
@@ -40,10 +60,14 @@ $env:VOTAKE_MUSIC_DIR = 'D:\Music'
 
 ```text
 vocaltake/
-├── desktop.py     Windows WebView2 启动入口
-├── server.py      FastAPI 后端、曲库与音频处理
+├── desktop.py     Windows WebView2 启动入口（单实例、关闭前确认）
+├── server.py      FastAPI 路由、请求校验、中间件
+├── config.py      路径、FFmpeg 查找、日志、缓存上限等全局配置
+├── library.py     曲库索引与原子读写（data/library、recordings）
+├── media.py       波形、封面、转码、变调与缓存治理
+├── tasks.py       Demucs 分离任务、取消、曲库同步
 └── static/        HTML、CSS、JavaScript 与界面资源
-tests/             启动和 FFmpeg 检查
+tests/             启动、接口与 FFmpeg 检查
 .github/workflows/ Windows CI
 setup.cmd          安装到项目内的 .venv
 start.cmd          打开桌面应用
@@ -61,9 +85,42 @@ start.cmd          打开桌面应用
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
+单元测试只覆盖启动、状态协商和接口校验。要跑真实的录音 / 混音 / 补录链路，先启动一份后端（用一份测试数据目录更稳妥），另开一个终端执行：
+
+```powershell
+$env:VOTAKE_DATA = "$PWD\.test-data"
+.\.venv\Scripts\python.exe -m vocaltake.server
+```
+
+```powershell
+.\.venv\Scripts\python.exe tests\e2e.py http://127.0.0.1:8770
+```
+
+脚本会挑一首已分离伴奏的歌，创建作品、微调对齐、补录、导出 WAV / MP3，并检查缓存与任务接口，最后清理自己创建的作品。没有已分离伴奏的歌时会跳过相关检查。
+
 FFmpeg 按顺序从本地 `bin/`、系统 `PATH`、`imageio-ffmpeg` 依赖中查找。自备 FFmpeg 时，高质量变调、MP3 导出和部分视频转码分别需要 `rubberband`、`libmp3lame` 和 `libx264`。
 
 `data/` 存放导入的曲目副本、设置、缓存和回收站。`recordings/` 存放录音。两个目录由应用创建，并由 Git 忽略。
+
+常用环境变量：
+
+| 变量 | 作用 |
+| --- | --- |
+| `VOTAKE_MUSIC_DIR` / `VOTAKE_MUSIC_AUDIO` / `VOTAKE_LYRICS_DIR` | 曲库同步的扫描目录 |
+| `VOTAKE_DATA` | 数据目录（曲库、缓存、偏好设置），测试时指向临时目录 |
+| `VOTAKE_RECORDINGS` | 录音目录，默认 `recordings/` |
+| `VOTAKE_CACHE_LIMIT_GB` | 波形 / 变调缓存上限，默认 `6` |
+| `VOTAKE_CACHE_KEEP_DAYS` | 缓存最长保留天数，默认 `45` |
+| `VOTAKE_MAX_UPLOAD_MB` | 单个导入文件上限，默认 `2048` |
+
+几个实现上的取舍：
+
+- 曲库索引常驻内存，靠目录时间戳和每次写入时的增量更新保持新鲜；`GET /api/state` 带 ETag，前端再次拉取时通常是 304，只传变更标识。
+- 播放时的升调先用 `asetrate + atempo` 快速生成，导出时改用 `rubberband` 的高质量模式；同一目标的转码会加锁，避免重复解码，打开歌曲时还会预生成相邻半音。
+- 波形按 `路径 + 修改时间 + 密度` 缓存；分离完成后在后台预热常用密度，切歌时不再等 FFmpeg。
+- 录音时记录录音链路的延迟补偿值（设置里的「麦克风延迟补偿」），作品台可以按 20ms 微调后再导出，导出会按调整后的对齐生成。
+- 缓存超过上限或过期时，启动后会自动清理可再生文件；`data/logs/vocaltake.log` 记录慢请求与后台任务。
+
 
 ## 许可
 

@@ -112,7 +112,7 @@ const compareRefAudio = $('compareRefAudio');
 const compareTakeAudio = $('compareTakeAudio');
 
 let prefs = { volume: 80, auto_next: true, countdown: true, queue: [], current: null };
-let serverInfo = { gpu: false, model_ready: false, root: '' };
+let serverInfo = { gpu: false, model_ready: false, demucs: true, root: '' };
 let connected = false;
 let songs = new Map();
 let current = null;
@@ -184,6 +184,10 @@ let audioErrorFor = null;
 let videoErrorFor = null;
 
 const jobs = new Map();
+const serverJobs = new Set();
+let jobsTimer = 0;
+let jobsBusy = false;
+
 const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const narrowConsole = matchMedia('(max-width: 1080px)');
 
@@ -232,13 +236,93 @@ function coverHTML(song, extraClass = '') {
     `<img class="cover-img" alt="" loading="lazy" src="${source}" onerror="this.style.display='none';this.parentElement.classList.remove('has-img')">` +
     '</span>';
 }
+function jobText(song) {
+  const job = jobs.get(song.id);
+  if (!job) return song.has_stems ? '' : '';
+  const pct = Math.max(0, Math.min(100, Math.round(job.pct || 0)));
+  return pct > 0 ? `分离 ${pct}%` : '分离中';
+}
+function jobPill(song) {
+  const label = jobText(song);
+  return label ? `<span class="pill accent" data-job-pill="${esc(song.id)}">${label}</span>` : '';
+}
 function resourcePills(song) {
   return [
-    jobs.has(song.id) ? '<span class="pill accent">分离中</span>' : '',
+    jobPill(song),
     song.has_stems ? '<span class="pill success">伴奏</span>' : '<span class="pill neutral">原唱</span>',
     song.has_lyrics ? '<span class="pill neutral">歌词</span>' : '',
     song.has_video ? '<span class="pill neutral">MV</span>' : '',
   ].filter(Boolean).join('');
+}
+function refreshJobPills() {
+  $$('[data-job-pill]').forEach(pill => {
+    const song = songs.get(pill.dataset.jobPill);
+    const label = song ? jobText(song) : '';
+    if (label) pill.textContent = label;
+    else pill.remove();
+  });
+  updateBatchProgress();
+}
+
+function applyServerJobs(list) {
+  const active = new Set();
+  for (const job of list) {
+    if (!job.sid) continue;
+    active.add(job.sid);
+    jobs.set(job.sid, { pct: job.pct || 0, msg: job.msg || '分离中' });
+  }
+  let finished = false;
+  for (const sid of [...serverJobs]) {
+    if (!active.has(sid)) { serverJobs.delete(sid); jobs.delete(sid); finished = true; }
+  }
+  for (const sid of active) serverJobs.add(sid);
+  refreshJobPills();
+  if (finished) {
+    reloadData({ fallbackSelect: false }).catch(() => {});
+    if (current) renderControls();
+  }
+  return active.size;
+}
+
+async function watchJobs() {
+  clearTimeout(jobsTimer);
+  if (jobsBusy) return;
+  jobsBusy = true;
+  let running = 0;
+  try {
+    const { jobs: list } = await api('/api/jobs');
+    running = applyServerJobs(list || []);
+  } catch (error) {
+    running = 1;
+  } finally {
+    jobsBusy = false;
+  }
+  if (running) jobsTimer = setTimeout(watchJobs, 1400);
+}
+
+function kickJobs() {
+  clearTimeout(jobsTimer);
+  jobsTimer = setTimeout(watchJobs, 350);
+}
+
+/* 分离环境在后台探测 CUDA，就绪后把「CPU 模式」换成实际显卡名 */
+let gpuPolls = 0;
+async function watchGpuReady() {
+  if (serverInfo.gpu_ready || gpuPolls > 20) return;
+  gpuPolls += 1;
+  try {
+    const health = await api('/api/health');
+    if (health.jobs) kickJobs();
+    if (health.gpu_ready) {
+      serverInfo = { ...serverInfo, gpu: true, gpu_ready: true, gpu_name: health.gpu_name || serverInfo.gpu_name };
+      renderServerStatus();
+      renderHome();
+      return;
+    }
+  } catch (error) {
+    /* 下次再试 */
+  }
+  setTimeout(watchGpuReady, 4000);
 }
 function metaChip(iconName, text, extraClass = '') {
   return `<span class="meta-chip ${extraClass}">${iconSpan(iconName)}<span>${esc(text)}</span></span>`;
@@ -487,11 +571,23 @@ function renderServerStatus(isConnected) {
   }
   dot.className = 'engine-dot online';
   $('engineTitle').textContent = '本机录音棚';
-  $('engineText').textContent = serverInfo.gpu ? 'GPU 加速' : 'CPU 模式';
-  $('statEngine').textContent = serverInfo.gpu ? 'GPU' : 'CPU';
-  $('statEngineNote').textContent = serverInfo.model_ready ? '分离模型已就绪' : '首次分离自动下载模型';
-  $('engineStatus').textContent = serverInfo.gpu ? 'GPU 加速（CUDA）' : 'CPU 模式';
-  $('modelStatus').textContent = serverInfo.model_ready ? '分离模型已就绪' : '首次分离时自动下载';
+  const gpuName = (serverInfo.gpu_name || '').replace(/^NVIDIA\s+/i, '');
+  if (serverInfo.gpu_ready) {
+    $('engineText').textContent = 'GPU 加速中';
+    $('statEngine').textContent = 'GPU';
+    $('statEngineNote').textContent = gpuName || 'CUDA 加速';
+    $('engineStatus').textContent = gpuName ? `GPU 加速 · ${gpuName}` : 'GPU 加速（CUDA）';
+  } else {
+    $('engineText').textContent = serverInfo.gpu ? 'GPU 加速' : 'CPU 模式';
+    $('statEngine').textContent = serverInfo.gpu ? 'GPU' : 'CPU';
+    $('statEngineNote').textContent = gpuName && !serverInfo.gpu
+      ? `${gpuName} · 正在检测 CUDA`
+      : serverInfo.demucs ? (serverInfo.model_ready ? '分离模型已就绪' : '首次分离自动下载模型') : '未安装分离环境';
+    $('engineStatus').textContent = serverInfo.gpu ? 'GPU 加速（CUDA）' : (gpuName ? `CPU 模式 · 检测到 ${gpuName}` : 'CPU 模式');
+  }
+  $('modelStatus').textContent = !serverInfo.demucs
+    ? '需要安装 demucs（见 README）'
+    : serverInfo.model_ready ? '分离模型已就绪' : '首次分离时自动下载';
 }
 function renderHome() {
   const hero = $('homeHero');
@@ -599,6 +695,21 @@ function updateBatchBar(entries = filteredSongs()) {
   const show = viewMode === 'list' && selectedSongs.size > 0;
   $('batchBar').hidden = !show;
   $('batchCount').textContent = `已选 ${selectedSongs.size} 首`;
+  updateBatchProgress();
+}
+function updateBatchProgress() {
+  const el = $('batchProgress');
+  if (!el) return;
+  const ids = [...selectedSongs].filter(id => jobs.has(id));
+  if (!ids.length) {
+    el.hidden = true;
+    el.textContent = '';
+    return;
+  }
+  const pcts = ids.map(id => jobs.get(id)?.pct || 0);
+  const avg = Math.round(pcts.reduce((sum, value) => sum + value, 0) / pcts.length);
+  el.hidden = false;
+  el.textContent = `分离中 ${ids.length} 首 · ${avg}%`;
 }
 function renderLibrary() {
   const entries = filteredSongs();
@@ -628,15 +739,55 @@ function renderLibrary() {
   }
   $('songGrid').hidden = empty || viewMode !== 'grid';
   $('songTable').hidden = empty || viewMode !== 'list';
-  const importCard = `<button class="song-card import-card" type="button" data-action="import">` +
-    `<span class="empty-icon">${iconSpan('plus')}</span><strong>导入更多歌曲 / MV</strong><small>音频 / MP4 / MOV</small></button>`;
-  $('songGrid').innerHTML = entries.map(songCardHTML).join('') + (entries.length < 8 ? importCard : '');
-  $('songList').innerHTML = entries.map(songRowHTML).join('');
+  paintLibrary(entries);
   updateBatchBar(entries);
+}
+
+/* 点歌台分块渲染：曲库上千首时只先画一屏多的卡片，滚到底再续，
+   搜索/筛选时也不会因为一次插入几千个节点卡住主线程。 */
+const LIB_CHUNK = 72;
+let libEntries = [];
+let libShown = 0;
+let searchTimer = 0;
+const IMPORT_CARD = `<button class="song-card import-card" type="button" data-action="import">` +
+  `<span class="empty-icon">${iconSpan('plus')}</span><strong>导入更多歌曲 / MV</strong><small>音频 / MP4 / MOV</small></button>`;
+
+function paintLibrary(entries) {
+  libEntries = entries;
+  libShown = 0;
+  $('songGrid').innerHTML = '';
+  $('songList').innerHTML = '';
+  if (entries.length) appendLibraryChunk();
+}
+function appendLibraryChunk() {
+  if (libShown >= libEntries.length) return;
+  const chunk = libEntries.slice(libShown, libShown + LIB_CHUNK);
+  if (viewMode === 'list') {
+    $('songList').insertAdjacentHTML('beforeend', chunk.map(songRowHTML).join(''));
+  } else {
+    $('songGrid').insertAdjacentHTML('beforeend', chunk.map(songCardHTML).join(''));
+  }
+  libShown = Math.min(libEntries.length, libShown + LIB_CHUNK);
+  if (libShown >= libEntries.length && viewMode !== 'list' && libEntries.length < 8) {
+    $('songGrid').insertAdjacentHTML('beforeend', IMPORT_CARD);
+  }
+}
+function bindLibraryScroll() {
+  const viewport = $('viewport');
+  let queued = false;
+  viewport.addEventListener('scroll', () => {
+    if (queued || page !== 'library' || libShown >= libEntries.length) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      if (viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 700) appendLibraryChunk();
+    });
+  }, { passive: true });
 }
 function songCardHTML(song) {
   const isCurrent = current?.id === song.id;
-  const canSeparate = !song.has_stems && !jobs.has(song.id);
+  const jobRunning = jobs.has(song.id);
+  const canSeparate = !song.has_stems && !jobRunning;
   return `<article class="song-card${isCurrent ? ' is-current' : ''}" data-id="${esc(song.id)}" tabindex="0" role="button" aria-label="演唱 ${esc(song.title)}">` +
     `<div class="song-card-cover">${coverHTML(song)}` +
       `<span class="cover-duration">${fmt(song.duration)}</span>` +
@@ -649,7 +800,7 @@ function songCardHTML(song) {
       `<div class="song-card-tags">${resourcePills(song)}</div>` +
       '<div class="song-card-foot">' +
         `<button class="text-btn" type="button" data-action="enqueue">${iconSpan('plus')}加入队列</button>` +
-        (canSeparate ? `<button class="text-btn" type="button" data-action="separate">${iconSpan('sparkles')}分离伴奏</button>` : '') +
+        `<button class="text-btn" type="button" data-action="separate"${jobRunning ? ' disabled' : ''}>${iconSpan('sparkles')}${song.has_stems ? '重新分离' : '分离伴奏'}</button>` +
         '<details class="menu"><summary aria-label="更多操作" title="更多操作">' + iconSpan('more') + '</summary><div class="menu-panel">' +
           (canSeparate ? `<button class="menu-item" type="button" data-action="separate">${iconSpan('sparkles')}分离伴奏</button>` : '') +
           `<button class="menu-item" type="button" data-action="edit">${iconSpan('edit')}编辑曲目信息</button>` +
@@ -662,7 +813,8 @@ function songCardHTML(song) {
 }
 function songRowHTML(song) {
   const isCurrent = current?.id === song.id;
-  const canSeparate = !song.has_stems && !jobs.has(song.id);
+  const jobRunning = jobs.has(song.id);
+  const canSeparate = !song.has_stems && !jobRunning;
   const selected = selectedSongs.has(song.id);
   return `<div class="table-row${isCurrent ? ' is-current' : ''}${selected ? ' is-selected' : ''}" data-id="${esc(song.id)}" tabindex="0" role="button" aria-label="演唱 ${esc(song.title)}">` +
     `<label class="table-check" title="选择这首歌"><input type="checkbox" data-select-song="${esc(song.id)}"${selected ? ' checked' : ''} aria-label="选择 ${esc(song.title)}"></label>` +
@@ -670,10 +822,11 @@ function songRowHTML(song) {
       coverHTML(song, 'table-cover') +
       `<span class="table-names"><span class="table-title">${esc(song.title)}</span><span class="table-artist">${esc(artistName(song))}</span></span>` +
     '</button>' +
-    `<div class="table-resources">${resourcePills(song)}${canSeparate ? '<button class="text-btn table-separate" type="button" data-action="separate">分离</button>' : ''}</div>` +
+    `<div class="table-resources">${resourcePills(song)}</div>` +
     `<span class="table-time">${fmt(song.duration)}</span>` +
     `<span class="table-added">${shortDate(song.added)}</span>` +
     '<div class="table-actions">' +
+      `<button class="icon-btn" type="button" data-action="separate" title="${song.has_stems ? '重新分离伴奏' : '一键分离伴奏'}" aria-label="分离伴奏"${jobRunning ? ' disabled' : ''}>${iconSpan('sparkles')}</button>` +
       `<button class="icon-btn play-inline" type="button" data-action="play" title="立即播放" aria-label="立即播放">${iconSpan('play')}</button>` +
       `<button class="icon-btn" type="button" data-action="enqueue" title="加入点歌队列" aria-label="加入点歌队列">${iconSpan('plus')}</button>` +
       '<details class="menu"><summary aria-label="更多操作" title="更多操作">' + iconSpan('more') + '</summary><div class="menu-panel">' +
@@ -795,14 +948,16 @@ function renderControls() {
     badge.textContent = micOn ? '已连接' : '未连接';
     badge.classList.toggle('on', micOn);
   }
-  const job = current ? jobs.get(current.id) : '';
+  const job = current ? jobs.get(current.id) : null;
   const noStems = Boolean(current) && !current.has_stems;
   $('separateInline').hidden = !noStems;
   $('separateInline').disabled = !noStems || Boolean(job) || busy || changing;
   $('separateInlineLabel').textContent = job ? '分离中…' : '一键分离伴奏';
   $('separate').disabled = busy || changing || !current || Boolean(job);
   $('separate').textContent = job ? '分离中…' : current?.has_stems ? '重新分离' : '分离伴奏';
-  $('separationStatus').textContent = job || '';
+  $('separationStatus').textContent = job
+    ? (job.pct ? `${job.msg} · ${Math.round(job.pct)}%` : '正在分离…')
+    : '';
   $('uploadVideo').textContent = current?.has_video ? '更换 MV' : '添加 MV';
   $('uploadVideo').disabled = busy || !current;
   $('openSongFolder').disabled = !current;
@@ -906,6 +1061,24 @@ function applySettingsTab(tab) {
     panel.hidden = panel.dataset.settingsPanel !== valid;
   });
 }
+function paintFolderSetting(inputId, hintId, value, fallback) {
+  const input = $(inputId);
+  const hint = $(hintId);
+  input.value = value || '';
+  const isAudio = inputId === 'audioDir';
+  const defaultDir = serverInfo.defaults?.[isAudio ? 'audio_dir' : 'lyrics_dir'] || fallback;
+  const exists = serverInfo.folder_state?.[isAudio ? 'audio' : 'lyrics'];
+  input.placeholder = defaultDir ? `默认：${defaultDir}` : '未设置';
+  if (value && exists === false) {
+    hint.textContent = `默认文件夹：${defaultDir || '未设置'}（当前文件夹不存在，请重新选择）`;
+    hint.classList.add('is-warn');
+    return;
+  }
+  hint.classList.remove('is-warn');
+  hint.textContent = value
+    ? `默认文件夹：${defaultDir || '未设置'}`
+    : `当前使用默认文件夹：${defaultDir || '未设置'}`;
+}
 function renderSettings() {
   syncThemeOptions();
   applySettingsTab(settingsTab);
@@ -923,7 +1096,36 @@ function renderSettings() {
   $('settingsVolumeValue').textContent = prefs.volume + '%';
   paintRange($('settingsVolume'));
   $('autoNext').checked = Boolean(prefs.auto_next);
+  const latency = clamp(Number(prefs.latency_ms) || 0, 0, 400);
+  $('latency').value = latency;
+  $('latencyValue').textContent = `${latency} ms`;
+  paintRange($('latency'));
+  paintFolderSetting('audioDir', 'audioDirHint', prefs.audio_dir, '系统音乐文件夹');
+  paintFolderSetting('lyricsDir', 'lyricsDirHint', prefs.lyrics_dir, '音乐文件夹/歌词');
   renderServerStatus();
+  void renderCacheStatus();
+}
+
+/* 缓存面板：只在打开设置页时统计一次，清理后立刻刷新 */
+async function renderCacheStatus() {
+  const target = $('cacheStatus');
+  if (!target || !connected) return;
+  try {
+    const stats = await api('/api/cache');
+    const files = Number(stats.files) || 0;
+    const bytes = Number(stats.bytes) || 0;
+    target.textContent = files ? `${humanSize(bytes)} · ${files} 个文件` : '空';
+  } catch (error) {
+    target.textContent = '统计失败';
+  }
+}
+
+function humanSize(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(0)} KB`;
+  if (value < 1024 ** 3) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+  return `${(value / 1024 ** 3).toFixed(2)} GB`;
 }
 function renderQueue() {
   const count = prefs.queue.length;
@@ -1096,6 +1298,7 @@ function selectSong(id, autoplay = false, remember = true, options = {}) {
   renderLyrics();
   void loadLyrics();
   void loadPeaks();
+  if (song.has_stems) void prewarmNeighbours('accompaniment', 0);
   setupVideo();
   return true;
 }
@@ -1196,40 +1399,73 @@ function drawWaveform() {
   context.fillStyle = playedColor;
   context.fillRect(progress * width - 1, 2, 2, height - 4);
 }
+/* 换音轨 / 变调：把目标 URL 直接交给浏览器，服务端按需生成；
+   配合预热点缓存，相邻半音基本是秒开。不再先发 HEAD 空等。 */
+let sourceTimer = 0;
+let pendingSource = null;
+function requestSource(track, key) {
+  if (!current || recording.active()) return;
+  key = clamp(Math.round(key), -6, 6);
+  if (track === stem && key === pitch && !changing) return;
+  pendingSource = { track, key };
+  clearTimeout(sourceTimer);
+  sourceTimer = setTimeout(() => {
+    const next = pendingSource;
+    pendingSource = null;
+    if (next && current) guard(changeSource(next.track, next.key));
+  }, 80);
+}
+/* 防抖期间连点升 / 降调时，以上一次的目标为基准，避免丢失步数 */
+function activeSource() {
+  return pendingSource ?? { track: stem, key: pitch };
+}
 function changeSource(track, key) {
   if (!current || recording.active()) return Promise.resolve();
   const version = ++sourceVersion;
-  const url = audioUrl(current, track, key);
   const position = seekPending ?? audio.currentTime;
   if (!changing) resumeSource = !audio.paused;
   changing = true;
+  clearTimeout(sourceTimer);
   audio.pause();
   guideAudio.pause();
+  stem = track;
+  pitch = key;
+  assignSource(audioUrl(current, track, key), position, resumeSource);
+  syncGuideSource(true);
+  void loadPeaks();
   renderControls();
   renderPlayer();
-  return (async () => {
-    try {
-      if (key !== 0) {
-        const response = await fetch(url, { method: 'HEAD' });
-        if (!response.ok) throw new Error('变调生成失败，请检查音频文件');
-      }
-      if (version !== sourceVersion) return;
-      stem = track;
-      pitch = key;
-      assignSource(url, position, resumeSource);
-      syncGuideSource(true);
-      void loadPeaks();
-    } catch (error) {
-      if (version === sourceVersion && resumeSource) playAudio();
-      throw error;
-    } finally {
+  void prewarmNeighbours(track, key);
+  return waitForSource(version);
+}
+function waitForSource(version) {
+  return new Promise(resolve => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      for (const name of ['loadedmetadata', 'canplay', 'error']) audio.removeEventListener(name, finish);
       if (version === sourceVersion) {
         changing = false;
         renderControls();
         renderPlayer();
       }
-    }
-  })();
+      resolve();
+    };
+    const timer = setTimeout(finish, 20000);
+    for (const name of ['loadedmetadata', 'canplay', 'error']) audio.addEventListener(name, finish);
+  });
+}
+function prewarmNeighbours(track, key) {
+  if (!current) return;
+  const keys = [key - 1, key + 1].filter(value => value !== 0 && Math.abs(value) <= 6);
+  if (!keys.length) return;
+  api(songPath(current.id) + '/prewarm', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ keys, stem: track }),
+  }).catch(() => {});
 }
 function advance() {
   if (playMode === 'one') { seek(0); playAudio(); return; }
@@ -1767,9 +2003,26 @@ function resetPlayback() {
   renderLyrics();
   updatePosition();
 }
+/* 曲库状态用 ETag 协商：内容没变时后端只回 304，前端跳过整棵重绘 */
+let stateTag = null;
+async function loadState() {
+  const response = await fetch('/api/state', {
+    headers: stateTag ? { 'If-None-Match': stateTag } : {},
+  });
+  if (response.status === 304) return null;
+  if (!response.ok) throw new Error(`曲库读取失败（${response.status}）`);
+  stateTag = response.headers.get('ETag') || null;
+  return response.json();
+}
+
 async function reloadData(options = {}) {
   await settingsWrites.catch(() => {});
-  const state = await api('/api/state');
+  const state = await loadState();
+  if (!state) {
+    // 曲库没有变化（304），省掉一次全量重绘
+    renderServerStatus();
+    return null;
+  }
   serverInfo = state;
   connected = true;
   prefs = { ...prefs, ...state.preferences };
@@ -1816,7 +2069,7 @@ async function importFiles(files) {
         const result = await api('/api/songs', { method: 'POST', body: form });
         added.push(result);
         if (result.job) {
-          jobs.set(result.id, '正在分离人声…');
+          jobs.set(result.id, { pct: 0, msg: '排队中' });
           pendingJobs.push({ sid: result.id, job: result.job, title: result.title || file.name });
         }
       } catch (error) {
@@ -1894,21 +2147,43 @@ async function startMusicSync() {
   const button = $('syncMusic');
   const label = $('syncMusicText');
   if (button.disabled) return;
+  const defaults = serverInfo.defaults || {};
+  const audioDir = prefs.audio_dir || defaults.audio_dir || '系统音乐文件夹';
+  const lyricsDir = prefs.lyrics_dir || defaults.lyrics_dir || '音乐文件夹/歌词';
   const confirmed = await confirmAction(
-    '从 Music 文件夹同步歌单？',
-    '会将本地音乐目录中的歌曲复制到曲库，并匹配同名歌词和译文。已导入的歌曲会跳过。'
+    '从这两个文件夹导入歌曲？',
+    `音频从「${audioDir}」复制进曲库，歌词在「${lyricsDir}」里按文件名匹配；已经导入过的会跳过。`
+      + '两个文件夹都可以在「设置 → 本机文件」里更换。'
   );
   if (!confirmed) return;
   button.disabled = true;
   label.textContent = '同步中…';
   try {
-    const status = await api('/api/library/sync', { method: 'POST' });
+    const status = await api('/api/library/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ audio_dir: prefs.audio_dir || '', lyrics_dir: prefs.lyrics_dir || '' }),
+    });
     if (status.status === 'running') pollMusicSync();
   } catch (error) {
     button.disabled = false;
     label.textContent = '同步 Music';
     toast('同步失败：' + error.message, 'error');
   }
+}
+async function pickFolder(inputId, key) {
+  const { path } = await api('/api/system/pick-folder', { method: 'POST' });
+  if (!path) return;
+  $(inputId).value = path;
+  await persist({ [key]: path });
+  paintFolderSetting(inputId, `${inputId}Hint`, path);
+  toast('已更新，下次同步时使用这个文件夹');
+}
+async function resetFolder(inputId, key) {
+  $(inputId).value = '';
+  await persist({ [key]: '' });
+  paintFolderSetting(inputId, `${inputId}Hint`, '');
+  toast('已恢复默认文件夹');
 }
 async function pollMusicSync() {
   clearTimeout(syncPoll);
@@ -2010,7 +2285,7 @@ function openSeparate(id = current?.id) {
 }
 async function runSeparation(sid, job, title) {
   const label = title || songs.get(sid)?.title || '曲目';
-  jobs.set(sid, '正在分离人声…');
+  jobs.set(sid, { pct: 0, msg: '排队中' });
   renderLibrary();
   if (current?.id === sid) renderControls();
   try {
@@ -2027,10 +2302,12 @@ async function runSeparation(sid, job, title) {
       }
       failures = 0;
       if (status.status === 'error') throw new Error(status.error || '伴奏分离失败');
+      if (status.status === 'cancelled') throw new Error('分离已取消');
       if (status.status === 'done') break;
-      const message = `${status.msg} · ${Math.round(status.pct)}%`;
-      jobs.set(sid, message);
-      if (current?.id === sid) $('separationStatus').textContent = message;
+      jobs.set(sid, { pct: status.pct || 0, msg: status.msg || '分离中' });
+      refreshJobPills();
+      if (current?.id === sid) $('separationStatus').textContent =
+        `${status.msg || '分离中'} · ${Math.round(status.pct || 0)}%`;
     }
     await reloadData({ fallbackSelect: false });
     if (current?.id === sid && !recording.active()) await changeSource('accompaniment', pitch);
@@ -2046,10 +2323,20 @@ async function runSeparation(sid, job, title) {
 async function separate() {
   const id = $('separationDialog').dataset.song;
   if (!id) return;
+  if (serverInfo.demucs === false) {
+    $('separationDialog').close();
+    await confirmAction(
+      '还差伴奏分离环境',
+      '当前电脑上没有找到装了 demucs 的 Python，所以暂时不能自动分离伴奏。'
+        + '双击应用目录里的 setup.cmd 安装一次即可；如果 demucs 已经装在别的虚拟环境里，'
+        + '把那个环境里的 python.exe 路径写进环境变量 VOTAKE_PYTHON，再重新打开应用。',
+    );
+    return;
+  }
   const model = document.querySelector('input[name="model"]:checked')?.value || 'htdemucs';
   const title = songs.get(id)?.title || '曲目';
   $('separationDialog').close();
-  jobs.set(id, '正在启动分离…');
+  jobs.set(id, { pct: 0, msg: '正在启动' });
   if (current?.id === id) renderControls();
   try {
     const { job } = await api(songPath(id) + '/separate?model=' + encodeURIComponent(model), { method: 'POST' });
@@ -2059,6 +2346,30 @@ async function separate() {
     if (current?.id === id) renderControls();
     toast('伴奏分离失败：' + error.message, 'error');
   }
+}
+async function separateSelected() {
+  const ids = [...selectedSongs].filter(id => songs.has(id) && !songs.get(id).has_stems && !jobs.has(id));
+  if (!ids.length) { toast('所选的歌都已经有伴奏了'); return; }
+  if (serverInfo.demucs === false) { toast('这台电脑还没装分离环境，先运行 setup.cmd', 'error'); return; }
+  if (recording.active()) { toast('先结束录音，再批量分离', 'error'); return; }
+  if (changing) { toast('等当前曲目加载完再试', 'error'); return; }
+  const model = document.querySelector('input[name="model"]:checked')?.value || 'htdemucs_ft';
+  let started = 0;
+  for (const id of ids) {
+    jobs.set(id, { pct: 0, msg: '排队中' });
+    renderLibrary();
+    try {
+      await api(songPath(id) + '/separate?model=' + encodeURIComponent(model), { method: 'POST' });
+      serverJobs.add(id);
+      started += 1;
+    } catch (error) {
+      jobs.delete(id);
+      toast(`「${songs.get(id)?.title || '曲目'}」分离启动失败：${error.message}`, 'error');
+    }
+  }
+  refreshJobPills();
+  kickJobs();
+  if (started) toast(`已开始分离 ${started} 首，进度会显示在列表里`);
 }
 async function uploadVideo(file) {
   if (!current || !file) return;
@@ -2248,6 +2559,27 @@ function showQueue(open) {
 /* ==========================================================================
    17. 混音台
    ========================================================================== */
+/* 录音链路延迟（毫秒）：麦克风采集 + 系统混音带来的干声滞后。
+   后端在录音时把当时的补偿值写进 take.latency，手工微调记在 take.nudge。 */
+function takeLatency(entry) {
+  const latency = Number(entry?.latency) || 0;
+  const nudge = (Number(entry?.nudge) || 0) / 1000;
+  return clamp(latency + nudge, -2, 5);
+}
+function takeDelay(entry) {
+  return (Number(entry?.offset) || 0) - takeLatency(entry);
+}
+function paintNudge() {
+  if (!take) return;
+  $('nudgeValue').textContent = `${Number(take.nudge) || 0} ms`;
+  $('delay').value = takeDelay(take).toFixed(3);
+  const hint = $('mixLatencyHint');
+  if (hint) {
+    const latency = Math.round(takeLatency(take) * 1000);
+    hint.textContent = latency > 0 ? `已按 ${latency} ms 延迟自动对齐` : '未做延迟补偿';
+  }
+  updateMixTakePlayhead();
+}
 function openMix(id, initialTab = 'compare') {
   const entry = allTakes().find(item => item.id === id);
   if (!entry) { toast('找不到这条录音', 'error'); return; }
@@ -2265,9 +2597,10 @@ function openMix(id, initialTab = 'compare') {
   $('voc').value = 100;
   $('instValue').textContent = '100%';
   $('vocValue').textContent = '100%';
-  $('delay').value = entry.offset || 0;
+  $('delay').value = takeDelay(entry).toFixed(3);
   paintRange($('inst'));
   paintRange($('voc'));
+  paintNudge();
   $('mixStatus').textContent = '推子调整会实时生效';
   $('mixElapsed').textContent = fmt(entry.offset || 0);
   $('mixDuration').textContent = fmt(entry.song.duration || entry.duration);
@@ -2330,7 +2663,7 @@ function updateMixPreviewTime(value) {
 function updateMixTakePlayhead() {
   if (!take) return;
   const duration = Number(take.duration) || 0;
-  const local = mixLiveTime - (Number(take.offset) || 0);
+  const local = mixLiveTime - (Number($('delay').value) || 0);
   const ratio = duration > 0 ? clamp(local / duration, 0, 1) : 0;
   const head = $('mixTakePlayhead');
   if (head) head.style.left = `${(ratio * 100).toFixed(3)}%`;
@@ -2570,7 +2903,7 @@ async function prepareCompare(entry) {
   compareReady = false;
   compareTime = 0;
   compareRate = 1;
-  compareOffset = Number(entry.offset) || 0;
+  compareOffset = Math.max(0, takeDelay(entry));
   compareDuration = Number(entry.duration) || 0;
   compareMutes = { ref: false, take: false };
   compareSolos = { ref: false, take: false };
@@ -2742,7 +3075,143 @@ function handleKeyboardActivate(event, selector, handler) {
   event.stopPropagation();
   handler(target);
 }
+/* 原生 select 太丑：包一层统一的下拉，外观跟界面一致 */
+let measureCtx = null;
+function enhanceSelect(select) {
+  if (!select || select.dataset.enhanced) return;
+  select.dataset.enhanced = '1';
+  const parent = select.parentElement;
+  const legacy = parent && parent.classList.contains('select-wrap');
+  let wrap;
+  if (legacy) {
+    wrap = parent;
+    wrap.classList.add('ds-select', 'is-enhanced');
+    parent.querySelectorAll('.select-caret, .select-chevron').forEach(node => { node.hidden = true; });
+  } else {
+    wrap = document.createElement('div');
+    wrap.className = 'ds-select';
+    select.parentNode.insertBefore(wrap, select);
+    wrap.appendChild(select);
+  }
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ds-select-btn';
+  button.innerHTML = '<span class="ds-select-label"></span><span class="ds-select-caret">' + icon('chevronDown') + '</span>';
+  const pop = document.createElement('div');
+  pop.className = 'ds-select-pop';
+  pop.hidden = true;
+  pop.setAttribute('role', 'listbox');
+  wrap.append(button);
+  // 挂到 body 上：底栏、抽屉里有 transform/overflow，留在原地会让 fixed 定位失准或被裁掉。
+  document.body.appendChild(pop);
+  const label = button.querySelector('.ds-select-label');
+  const paintLabel = () => {
+    const option = select.options[select.selectedIndex];
+    label.textContent = option ? option.textContent.trim() : '';
+    button.title = label.textContent;
+    button.disabled = select.disabled;
+    wrap.hidden = select.hidden;
+    wrap.classList.toggle('is-disabled', select.disabled);
+    if (select.hidden && !pop.hidden) close();
+  };
+  const paintList = () => {
+    pop.innerHTML = [...select.options].map((option, index) =>
+      `<button class="ds-select-item${index === select.selectedIndex ? ' active' : ''}" type="button" role="option" data-index="${index}" aria-selected="${index === select.selectedIndex}">${esc(option.textContent.trim())}</button>`
+    ).join('');
+  };
+  const close = () => {
+    pop.hidden = true;
+    wrap.classList.remove('is-open');
+  };
+  // 下拉用 fixed 定位并自动上下翻转：底栏、抽屉这类 overflow 容器里也不会被裁掉。
+  const placePop = () => {
+    const gap = 6;
+    const margin = 10;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    pop.hidden = false;
+    pop.style.width = 'auto';
+    pop.style.maxHeight = '264px';
+    pop.style.left = '0px';
+    pop.style.top = '0px';
+    // 用 canvas 量文字宽度决定下拉宽度：DOM 里 item 是 width:100%，直接量会被按钮宽度带偏。
+    let longest = 0;
+    const items = [...pop.querySelectorAll('.ds-select-item')];
+    if (items.length) {
+      measureCtx = measureCtx || document.createElement('canvas').getContext('2d');
+      const cs = getComputedStyle(items[0]);
+      measureCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+      items.forEach(item => {
+        longest = Math.max(longest, measureCtx.measureText(item.textContent).width);
+      });
+    }
+    const btn = button.getBoundingClientRect();
+    const width = Math.min(
+      Math.max(longest + 36, btn.width),
+      Math.min(440, vw - margin * 2)
+    );
+    pop.style.width = `${Math.round(width)}px`;
+    const height = Math.min(pop.scrollHeight, 264);
+    const spaceBelow = vh - btn.bottom - gap - margin;
+    const spaceAbove = btn.top - gap - margin;
+    const flipUp = spaceBelow < Math.min(height, 160) && spaceAbove > spaceBelow;
+    const room = Math.max(96, flipUp ? spaceAbove : spaceBelow);
+    const maxHeight = Math.min(264, room);
+    pop.style.maxHeight = `${Math.round(maxHeight)}px`;
+    const shown = Math.min(height, maxHeight);
+    const left = Math.max(margin, Math.min(btn.left, vw - margin - width));
+    const top = flipUp ? btn.top - gap - shown : btn.bottom + gap;
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(Math.max(margin, top))}px`;
+    pop.dataset.side = flipUp ? 'up' : 'down';
+  };
+  const openPop = () => {
+    paintList();
+    placePop();
+    wrap.classList.add('is-open');
+    pop.querySelector('.ds-select-item.active')?.focus();
+  };
+  button.addEventListener('click', () => {
+    if (select.disabled) return;
+    if (pop.hidden) openPop();
+    else close();
+  });
+  const reposition = () => {
+    if (!pop.hidden) placePop();
+  };
+  window.addEventListener('resize', reposition);
+  window.addEventListener('scroll', reposition, true);
+  pop.addEventListener('click', event => {
+    const item = event.target.closest('.ds-select-item');
+    if (!item) return;
+    select.selectedIndex = Number(item.dataset.index);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    paintLabel();
+    close();
+    button.focus();
+  });
+  button.addEventListener('pointerenter', paintLabel);
+  pop.addEventListener('keydown', event => {
+    if (event.key === 'Escape') { close(); button.focus(); return; }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+    event.preventDefault();
+    const items = [...pop.querySelectorAll('.ds-select-item')];
+    const at = items.indexOf(document.activeElement);
+    const next = event.key === 'ArrowDown' ? Math.min(items.length - 1, at + 1) : Math.max(0, at - 1);
+    items[next]?.focus();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!wrap.contains(event.target) && !pop.contains(event.target)) close();
+  });
+  new MutationObserver(() => { paintLabel(); if (!pop.hidden) paintList(); })
+    .observe(select, { childList: true, subtree: true, attributes: true });
+  paintLabel();
+}
+function enhanceAllSelects() {
+  $$('select').forEach(enhanceSelect);
+}
 function bindStaticEvents() {
+  bindLibraryScroll();
   $('themeToggle').onclick = cycleTheme;
   $('stageTheme').onclick = cycleTheme;
   $('stageEmptyTheme').onclick = cycleTheme;
@@ -2781,7 +3250,10 @@ function bindStaticEvents() {
   $('search').oninput = event => {
     searchQuery = event.target.value;
     if (page !== 'library') go('library');
-    else renderLibrary();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      if (page === 'library') renderLibrary();
+    }, 120);
   };
   $('sort').onchange = event => {
     sortMode = event.target.value;
@@ -2814,6 +3286,7 @@ function bindStaticEvents() {
     renderLibrary();
   };
   $('batchQueue').onclick = queueSelectedSongs;
+  $('batchSeparate').onclick = () => guard(separateSelected());
   $('batchDelete').onclick = () => guard(deleteSelectedSongs());
   $('viewGrid').onclick = () => {
     viewMode = 'grid';
@@ -2882,9 +3355,9 @@ function bindStaticEvents() {
   $('volume').onchange = event => persist({ volume: Number(event.target.value) });
   $('mute').onclick = toggleMute;
   $('barLyric').onclick = () => go('stage');
-  $('playerStem').onchange = event => guard(changeSource(event.target.value, pitch));
-  $('plKeyDown').onclick = () => guard(changeSource(stem, pitch - 1));
-  $('plKeyUp').onclick = () => guard(changeSource(stem, pitch + 1));
+  $('playerStem').onchange = event => requestSource(event.target.value, pitch);
+  $('plKeyDown').onclick = () => { const now = activeSource(); requestSource(now.track, now.key - 1); };
+  $('plKeyUp').onclick = () => { const now = activeSource(); requestSource(now.track, now.key + 1); };
   $('barRecord').onclick = () => { if (recording.active()) recording.stop(); else guard(recording.start()); };
   $('barMic').onclick = () => guard(recording.toggleMic());
 
@@ -2914,10 +3387,10 @@ function bindStaticEvents() {
 
   $('stemSeg').onclick = event => {
     const option = event.target.closest('[data-stem]');
-    if (option && !option.disabled) guard(changeSource(option.dataset.stem, pitch));
+    if (option && !option.disabled) requestSource(option.dataset.stem, pitch);
   };
-  $('keyDown').onclick = () => guard(changeSource(stem, pitch - 1));
-  $('keyUp').onclick = () => guard(changeSource(stem, pitch + 1));
+  $('keyDown').onclick = () => { const now = activeSource(); requestSource(now.track, now.key - 1); };
+  $('keyUp').onclick = () => { const now = activeSource(); requestSource(now.track, now.key + 1); };
   $('lyricEarlier').onclick = () => adjustLyrics(-100);
   $('lyricLater').onclick = () => adjustLyrics(100);
   $('lyricSyncEarlier').onclick = event => adjustLyrics(event.shiftKey ? -1000 : -100);
@@ -3016,7 +3489,26 @@ function bindStaticEvents() {
     if (!take) return;
     syncMixTake(mixInstAudio.currentTime || mixLiveTime);
     $('mixStatus').textContent = '人声起点已更新';
+    updateMixTakePlayhead();
   };
+  const shiftNudge = (delta) => guard((async () => {
+    if (!take) return;
+    const next = clamp((Number(take.nudge) || 0) + delta, -2000, 2000);
+    if (next === (Number(take.nudge) || 0)) return;
+    const saved = await api(takePath(take.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nudge: next }),
+    });
+    Object.assign(take, saved || { nudge: next });
+    paintNudge();
+    syncMixTake(mixInstAudio.currentTime || mixLiveTime);
+    $('mixStatus').textContent = '对齐已更新，导出会按新的对齐生成';
+  })());
+  $('nudgeBack').onclick = () => shiftNudge(20);
+  $('nudgeFwd').onclick = () => shiftNudge(-20);
+  $('nudgeBack').ondblclick = () => shiftNudge(100);
+  $('nudgeFwd').ondblclick = () => shiftNudge(-100);
   $('mixMaster').oninput = event => setVolume(Number(event.target.value));
   $('mixMaster').onchange = event => persist({ volume: Number(event.target.value) });
   $('mixWav').onclick = () => guard(Promise.resolve().then(() => download(mixUrl('wav', true))));
@@ -3066,8 +3558,24 @@ function bindStaticEvents() {
   $('settingsVolume').oninput = event => setVolume(Number(event.target.value));
   $('settingsVolume').onchange = event => persist({ volume: Number(event.target.value) });
   $('autoNext').onchange = event => persist({ auto_next: event.target.checked });
+  $('latency').oninput = event => {
+    const value = Number(event.target.value);
+    $('latencyValue').textContent = `${value} ms`;
+    paintRange(event.target);
+    persist({ latency_ms: value });
+  };
   $('openLibrary').onclick = () => guard(openFolder({ location: 'library' }));
   $('openRecordings').onclick = () => guard(openFolder({ location: 'recordings' }));
+  $('audioDirPick').onclick = () => guard(pickFolder('audioDir', 'audio_dir'));
+  $('lyricsDirPick').onclick = () => guard(pickFolder('lyricsDir', 'lyrics_dir'));
+  $('audioDirReset').onclick = () => guard(resetFolder('audioDir', 'audio_dir'));
+  $('lyricsDirReset').onclick = () => guard(resetFolder('lyricsDir', 'lyrics_dir'));
+  $('syncLibraryNow').onclick = () => guard(startMusicSync());
+  $('cleanCache').onclick = () => guard((async () => {
+    const result = await api('/api/cache/clean', { method: 'POST' });
+    toast(result?.removed ? `已清理 ${result.removed} 个缓存文件` : '缓存已经很干净了');
+    void renderCacheStatus();
+  })());
   $('retry').onclick = () => { $('connectionError').hidden = true; document.body.classList.remove('offline'); guard(boot()); };
 
   $('lyricsSearch').onclick = () => guard(searchLyrics());
@@ -3440,6 +3948,7 @@ function bindStaticEvents() {
    ========================================================================== */
 async function boot() {
   ready = false;
+  enhanceAllSelects();
   current = null;
   audio.pause();
   audio.removeAttribute('src');
@@ -3458,10 +3967,16 @@ async function boot() {
   if (!location.hash && !hasPageQuery) window.history.replaceState(null, '', '#/home');
   applyPage();
   try {
-    const state = await api('/api/state');
+    const state = await loadState();
+    if (!state) throw new Error('曲库读取失败');
     serverInfo = state;
     connected = true;
     prefs = { ...prefs, ...state.preferences };
+    if (Array.isArray(state.jobs) && state.jobs.length) {
+      applyServerJobs(state.jobs);
+      kickJobs();
+    }
+    if (!state.gpu_ready) watchGpuReady();
     songs.clear();
     for (const song of state.songs || []) songs.set(song.id, song);
     prefs.queue = [...new Set((prefs.queue || []).filter(id => songs.has(id)))];
@@ -3485,6 +4000,17 @@ async function boot() {
   }
 }
 
+/* 兜底日志：个别异步分支没被 guard 包住时，至少能在控制台/日志里看到原因。 */
+window.addEventListener('unhandledrejection', event => {
+  const reason = event.reason;
+  if (reason && (reason.name === 'AbortError' || reason.name === 'NotAllowedError')) return;
+  console.error('[VocalTake] 未处理的异步错误', reason);
+});
+window.addEventListener('error', event => {
+  if (event.target && event.target !== window) return; // 资源加载失败由各元素自己处理
+  console.error('[VocalTake] 页面脚本错误', event.message, event.filename, event.lineno);
+});
+
 $$('[data-icon]').forEach(element => {
   if (!element.firstElementChild) element.innerHTML = icon(element.dataset.icon);
 });
@@ -3493,3 +4019,4 @@ applyTheme(document.documentElement.dataset.theme || 'night', false, { persist: 
 applyLyricSize(document.documentElement.dataset.lyricSize || 'm');
 setVolume(prefs.volume);
 void boot();
+

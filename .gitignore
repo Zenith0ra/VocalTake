@@ -3,6 +3,7 @@
 /recordings/
 /bin/
 /.workbuddy/
+/.tools/
 /local.cmd
 
 # Python environments and generated files
@@ -23,3 +24,8 @@ __pycache__/
 Thumbs.db
 Desktop.ini
 .DS_Store
+/.test-data/
+
+# 打包产物
+/VocalTake.exe
+
