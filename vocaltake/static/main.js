@@ -1641,7 +1641,16 @@ function lyricOffsetLabel(ms) {
 function isCreditLine(body) {
   const text = String(body || '').trim();
   if (!text) return true;
-  if (/^(?:作词|作曲|词|曲|编曲|制作人|监制|录音师|录音棚|录音|混音师|混音|母带工程师|母带|和声|吉他|贝斯|鼓|键盘|弦乐|版权|发行|出品|OP|SP)\s*[:：]/i.test(text)) {
+  // 「音频编辑：xxx」「联合制作人：xxx」「鸣谢：xxx」这类制作信息，冒号前是标签
+  const label = text.match(/^([^:：]{1,12})\s*[:：]/);
+  if (label) {
+    const key = label[1].replace(/\s+/g, '');
+    if (!text.slice(label[0].length).trim()) return true;  // 「念白：」这种只有标题没有内容
+    if (/(?:作词|作曲|编曲|制作|监制|出品|录音|混音|母带|和声|和音|配唱|演唱|吟唱|音频|吉他|贝斯|键盘|弦乐|统筹|企划|策划|宣发|美术|视觉|封面|摄影|导演|后期|版权|发行|鸣谢|致谢|词|曲)/.test(key)) {
+      return true;
+    }
+  }
+  if (/^(?:作词|作曲|词|曲|编曲|制作人|制作|监制|出品人|出品|录音师|录音棚|录音助理|录音|混音师|混音助理|混音|母带工程师|母带制作|母带|和声编写|和声设计|和声|和音|配唱|人声|吟唱|演唱|原唱|翻唱|吉他|贝斯|鼓|键盘|弦乐|合唱|统筹|企划|策划|宣发|美术|视觉|封面|摄影|导演|后期|版权|发行|OP|SP)\s*[:：]/i.test(text)) {
     return true;
   }
   if (/(?:^|[\s・/&])(?:produce(?:r|d)?|production|sound|recording|mixing|mix(?:ed|ing)?|master(?:ed|ing)?|record(?:ed|ing)?|arrang(?:ed|ement)|compos(?:ed|er)|writ(?:ten|er)|lyrics?|lyricist|vocals?|chorus|backing\s+vocals?|guitars?|bass|drums?|piano|keyboards?|strings|programm(?:ing|er)|director|engineer|studio|label|publisher|distribut(?:ed|ion)|instruments?|synthesizers?|percussion|flute|violin|viola|cello|trumpet|saxophone|trombone|harmonica|accordion|mandolin|banjo|ukulele|whistle|shaker|tambourine)\b[^:：]{0,45}[:：]/i.test(text)) {
@@ -1663,6 +1672,8 @@ function isCreditLine(body) {
   if (titleOnly && preface) {
     const head = preface[0].replace(/[\s\-–—－]/g, '').toLowerCase();
     if (plainCompact === head + titleOnly || plainCompact === titleOnly + head) return true;
+    // 「歌名 - 歌手/公司/出品」这种标题行，别当歌词唱
+    if (head === titleOnly) return true;
   }
   return names.some(name => compact === name);
 }
@@ -2024,18 +2035,18 @@ function buildLaneBitmap() {
   const color = lanePalette().primary;
   const count = lanePeaks.length;
   if (!count) { laneBitmap = null; return; }
-  const width = 2400;
-  const height = 64;
+  // 峰值有多密就用多密，别把整首歌压到一张小图上——放大 10 秒片段时才不会糊
+  const width = Math.min(20000, count);
+  const height = 96;
   const off = document.createElement('canvas');
   off.width = width;
   off.height = height;
   const context = off.getContext('2d');
-  const bars = Math.min(width, count);
   context.fillStyle = color;
-  for (let index = 0; index < bars; index += 1) {
-    const peak = Math.sqrt(clamp(Number(lanePeaks[Math.floor(index * count / bars)]) || 0, 0, 1));
-    const half = Math.max(0.6, peak * (height / 2 - 2));
-    context.fillRect(index * width / bars, height / 2 - half, Math.max(1, width / bars - 0.4), half * 2);
+  for (let index = 0; index < width; index += 1) {
+    const peak = Math.sqrt(clamp(Number(lanePeaks[Math.floor(index * count / width)]) || 0, 0, 1));
+    const half = Math.max(0.8, peak * (height / 2 - 2));
+    context.fillRect(index, height / 2 - half, 1.2, half * 2);
   }
   laneBitmap = off;
 }
@@ -2047,7 +2058,9 @@ function ensureLanePeaks() {
   laneBitmap = null;
   laneBitmapKey = '';
   const track = current.has_stems ? 'vocals' : 'original';
-  api(`${songPath(id)}/peaks?stem=${track}&buckets=4000`)
+  // 每秒 80 个采样点：10 秒窗口在 2 倍屏上也能一个点对 2 个像素
+  const buckets = clamp(Math.round((Number(current.duration) || 240) * 80), 4000, 20000);
+  api(`${songPath(id)}/peaks?stem=${track}&buckets=${buckets}`)
     .then(result => {
       if (lanePeaksSong !== id) return;
       lanePeaks = Array.isArray(result?.peaks) ? result.peaks : [];
@@ -2085,7 +2098,7 @@ function drawLyricLane() {
 
   if (!laneBitmap && lanePeaks.length) buildLaneBitmap();
   if (laneBitmap && duration > 0) {
-    const total = 2400;
+    const total = laneBitmap.width;
     let sourceX = ((time - LANE_PAST) / duration) * total;
     let sourceWidth = (span / duration) * total;
     let destX = 0;
@@ -2106,23 +2119,23 @@ function drawLyricLane() {
       const paint = alpha => {
         context.save();
         context.globalAlpha = alpha;
-        context.drawImage(laneBitmap, sourceX, 0, sourceWidth, 64, destX, 4, destWidth, height - 11);
+        context.drawImage(laneBitmap, sourceX, 0, sourceWidth, laneBitmap.height, destX, 4, destWidth, height - 11);
         context.restore();
       };
-      paint(0.15);
+      paint(0.2);
       // 已经唱过的那一半再亮一层，进度一眼可读
       context.save();
       context.beginPath();
       context.rect(0, 0, headX, height);
       context.clip();
-      paint(0.26);
+      paint(0.42);
       context.restore();
     }
   }
 
   const top = 9;
   const bottom = height - 13;
-  laneFont = laneFont || `600 12px ${getComputedStyle(lyricRows[0]?.el || document.body).fontFamily}`;
+  laneFont = laneFont || `600 13px ${getComputedStyle(lyricRows[0]?.el || document.body).fontFamily}`;
   context.font = laneFont;
   context.textBaseline = 'middle';
   for (const row of lyricRows) {
@@ -2169,7 +2182,7 @@ function drawLyricLane() {
       context.rect(x1, top, x2 - x1, bottom - top);
       context.clip();
       context.fillStyle = live ? palette.textLive : past ? palette.textPast : palette.text;
-      context.fillText(row.text, x1 + 8, (top + bottom) / 2 + 0.5);
+      context.fillText(row.text, Math.round(x1) + 8, Math.round((top + bottom) / 2) + 0.5);
       context.restore();
     }
   }
@@ -2194,10 +2207,11 @@ function drawLyricLane() {
     context.fillText(label, x + 11, (top + bottom) / 2 + 0.5);
     context.restore();
   }
+  const playX = Math.round(headX * dpr) / dpr;
   context.fillStyle = primary;
-  context.fillRect(headX - 0.75, 3, 1.5, height - 9);
+  context.fillRect(playX - 1, 3, 2, height - 9);
   context.beginPath();
-  context.arc(headX, 3.5, 2.6, 0, Math.PI * 2);
+  context.arc(playX, 4, 3, 0, Math.PI * 2);
   context.fill();
 }
 function syncLyrics(force = false) {
