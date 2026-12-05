@@ -1,3 +1,4 @@
-* text=auto eol=lf
+# 双击运行的脚本一律用 CRLF，避免 cmd.exe 解析异常
 *.cmd text eol=crlf
-*.jpg binary
+*.bat text eol=crlf
+*.ps1 text eol=crlf
