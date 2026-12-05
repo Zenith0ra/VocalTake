@@ -388,6 +388,7 @@ function applyLyricSize(size, announce = false) {
     option.classList.toggle('active', active);
     option.setAttribute('aria-checked', String(active));
   });
+  requestAnimationFrame(() => layoutLyrics());
   const button = $('lyricSize');
   if (button) {
     button.title = '歌词字号：' + LYRIC_SIZE_NAMES[next];
@@ -1571,6 +1572,23 @@ function parseLyricText(text) {
 function lyricOffset() {
   return (lyricBase + (current?.lyrics_offset || 0)) / 1000;
 }
+/* 逐字/逐行的时间窗：每段唱到下一段开始为止，最后一段唱到下一行为止。 */
+function prepareLyricTiming(lines) {
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const next = lines[index + 1];
+    const until = Math.min(next ? next.at : line.at + 4, line.at + 9);
+    line.end = Math.max(line.at + 0.35, until);
+    if (!line.segments?.length) continue;
+    for (let part = 0; part < line.segments.length; part += 1) {
+      const segment = line.segments[part];
+      const following = line.segments[part + 1];
+      const cap = segment.at + 2.5;
+      segment.end = Math.min(following ? following.at : line.end, line.end, cap);
+      if (!(segment.end > segment.at)) segment.end = segment.at + 0.1;
+    }
+  }
+}
 function lyricOffsetLabel(ms) {
   const seconds = Math.round(Number(ms) || 0) / 1000;
   return `${seconds > 0 ? '+' : ''}${seconds.toFixed(1)}s`;
@@ -1595,6 +1613,12 @@ function isCreditLine(body) {
   const artistTitle = `${current.artist}${current.title}`.replace(/\s+/g, '').toLowerCase();
   const titleArtist = `${current.title}${current.artist}`.replace(/\s+/g, '').toLowerCase();
   if (plainCompact === artistTitle || plainCompact === titleArtist) return true;
+  const titleOnly = String(current.title || '').replace(/[\s\-–—－]/g, '').toLowerCase();
+  const preface = text.match(/^[^-–—]{1,40}?\s*[-–—]\s*/);
+  if (titleOnly && preface) {
+    const head = preface[0].replace(/[\s\-–—－]/g, '').toLowerCase();
+    if (plainCompact === head + titleOnly || plainCompact === titleOnly + head) return true;
+  }
   return names.some(name => compact === name);
 }
 
@@ -1769,6 +1793,7 @@ function loadLyrics() {
       );
       lyricsHasTranslation = lyrics.some(line => Boolean(line.translation));
       lyricsHasKana = lyricsIsJapanese && lyrics.some(line => Boolean(line.kana));
+      prepareLyricTiming(lyrics);
       lyricsMode = store.get('vt-lyrics-mode') || 'original';
       lyricBase = Number(result.lrc.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1] || 0);
       updateLyricsModeControl();
@@ -1783,29 +1808,57 @@ function loadLyrics() {
       }
     });
 }
+let lyricRows = [];
+let lyricActive = -1;
+let lyricTrackEl = null;
+
+function lyricTimed() {
+  return lyrics.length > 0 && lyrics[0]?.at !== undefined;
+}
 function renderLyrics() {
   lineIndex = -1;
-  activeSegLine = -1;
-  activeSegIndex = -2;
-  const timed = lyrics.length > 0 && lyrics[0]?.at !== undefined;
+  lyricActive = -1;
+  lyricRows = [];
+  lyricTrackEl = null;
+  const timed = lyricTimed();
   $('lyricLines').hidden = !lyrics.length;
   $('lyricsEmpty').hidden = Boolean(lyrics.length);
-  $('lyricLines').innerHTML = lyrics.map((line, index) => {
+  if (!timed) {
+    $('lyricLines').innerHTML = lyrics.length
+      ? `<div class="lyric-track">${lyrics.map(line => `<p class="lyric-line"><span class="lyric-text">${esc(line.body) || '&nbsp;'}</span></p>`).join('')}</div>`
+      : '';
+    lyricTrackEl = $('lyricLines').firstElementChild;
+    layoutLyrics();
+    syncLyrics(true);
+    return;
+  }
+  const rows = lyrics.map((line, index) => {
     const body = line.segments?.length
-      ? line.segments.map((segment, segmentIndex) =>
-          `<span class="lyric-seg" data-seg="${segmentIndex}">${esc(segment.text)}</span>`
-        ).join('')
-      : (esc(line.body) || '&nbsp;');
+      ? line.segments.map(segment => `<span class="lyric-seg">${esc(segment.text)}</span>`).join('')
+      : `<span class="lyric-text">${esc(line.body) || '&nbsp;'}</span>`;
     const extra = lyricsMode === 'translation' && line.translation
       ? `<span class="lyric-translation">${esc(line.translation)}</span>`
       : lyricsMode === 'kana' && line.kana
         ? `<span class="lyric-kana">${esc(line.kana)}</span>`
         : '';
-    return timed
-      ? `<button class="lyric-line${line.segments?.length ? ' enhanced' : ''}" type="button" data-index="${index}"><span class="lyric-text">${body}</span>${extra}</button>`
-      : `<p class="lyric-line"><span class="lyric-text">${body}</span></p>`;
+    return `<button class="lyric-line" type="button" data-index="${index}">${body}${extra}</button>`;
   }).join('');
-  $('lyricLines').scrollTop = 0;
+  $('lyricLines').innerHTML = `<div class="lyric-track">${rows}</div>`;
+  lyricTrackEl = $('lyricLines').firstElementChild;
+  const nodes = lyricTrackEl.children;
+  lyricRows = lyrics.map((line, index) => {
+    const el = nodes[index];
+    const segs = line.segments?.length
+      ? [...el.querySelectorAll('.lyric-seg')].map((node, part) => ({
+          el: node,
+          at: line.segments[part].at,
+          end: line.segments[part].end,
+          progress: -1
+        }))
+      : [];
+    return { el, at: line.at, end: line.end, segs, textEl: el.querySelector('.lyric-text'), progress: -1 };
+  });
+  layoutLyrics();
   syncLyrics(true);
 }
 function renderBarLyric() {
@@ -1817,67 +1870,77 @@ function renderBarLyric() {
     ? (lyrics[index + 1]?.body || '')
     : (lyrics.length ? '歌词未同步时间轴' : '');
 }
-function markLines(index) {
-  const children = $('lyricLines').children;
-  const timed = lyrics.length > 0 && lyrics[0]?.at !== undefined;
-  for (let childIndex = 0; childIndex < children.length; childIndex += 1) {
-    children[childIndex].classList.toggle('current', childIndex === index);
-    children[childIndex].classList.toggle('past', childIndex < index);
-    children[childIndex].classList.toggle('pending', timed && index < 0 && childIndex === 0);
-  }
+/* 居中：整条歌词用 transform 平移，避免逐行 scrollTo 的抖动。 */
+function layoutLyrics() {
+  if (!lyricTrackEl) return;
+  centerLyricRow(lyricActive, true);
 }
-function syncWordHighlight(time) {
-  const line = lyrics[lineIndex];
-  if (!line?.segments?.length) {
-    if (activeSegLine !== -1) {
-      const old = $('lyricLines').children[activeSegLine];
-      old?.querySelectorAll('.lyric-seg').forEach(node => node.classList.remove('sung', 'active'));
-      activeSegLine = -1;
-      activeSegIndex = -2;
+function centerLyricRow(index, instant) {
+  if (!lyricTrackEl) return;
+  const row = lyricRows[index];
+  const box = $('lyricLines');
+  // 面板还没显示(高度为 0)时先不动，等 ResizeObserver 再来一次
+  if (!box.clientHeight) return;
+  const offset = row
+    ? box.clientHeight / 2 - (row.el.offsetTop + row.el.offsetHeight / 2)
+    : 0;
+  if (instant || reduceMotion.matches) {
+    lyricTrackEl.style.transition = 'none';
+    lyricTrackEl.style.transform = `translate3d(0, ${Math.round(offset)}px, 0)`;
+    void lyricTrackEl.offsetWidth;
+    lyricTrackEl.style.transition = '';
+    return;
+  }
+  lyricTrackEl.style.transform = `translate3d(0, ${Math.round(offset)}px, 0)`;
+}
+function setActiveLyric(index, force = false) {
+  if (index === lyricActive && !force) return;
+  const previous = lyricActive;
+  lyricRows[previous]?.el.classList.remove('current');
+  lyricActive = index;
+  lineIndex = index;
+  const row = lyricRows[index];
+  if (row) {
+    row.el.classList.add('current');
+    // 拖动进度条跨越多行时直接落位，避免长长的一段滑动
+    const jump = force || previous < 0 || Math.abs(index - previous) > 3;
+    centerLyricRow(index, jump);
+  } else {
+    centerLyricRow(-1, force);
+  }
+  renderBarLyric();
+}
+/* 逐字填充：只动当前行，用 CSS 变量驱动文字渐变，60fps 也不会重排。 */
+function paintLyricFill(time) {
+  const row = lyricRows[lyricActive];
+  if (!row) return;
+  if (row.segs.length) {
+    for (const seg of row.segs) {
+      const span = seg.end - seg.at;
+      const value = span > 0 ? clamp((time - seg.at) / span, 0, 1) : (time >= seg.at ? 1 : 0);
+      if (Math.abs(value - seg.progress) < 0.004) continue;
+      seg.progress = value;
+      seg.el.style.setProperty('--p', value.toFixed(3));
     }
     return;
   }
-  let segmentIndex = -1;
-  for (let index = 0; index < line.segments.length; index += 1) {
-    if (line.segments[index].at <= time) segmentIndex = index;
-    else break;
-  }
-  if (activeSegLine === lineIndex && activeSegIndex === segmentIndex) return;
-  const row = $('lyricLines').children[lineIndex];
-  if (!row) return;
-  row.querySelectorAll('.lyric-seg').forEach((node, index) => {
-    node.classList.toggle('sung', segmentIndex >= 0 && index <= segmentIndex);
-    node.classList.toggle('active', index === segmentIndex);
-  });
-  activeSegLine = lineIndex;
-  activeSegIndex = segmentIndex;
+  const line = lyrics[lyricActive];
+  const span = Math.max(0.25, line.end - line.at);
+  const value = clamp((time - line.at) / span, 0, 1);
+  if (Math.abs(value - row.progress) < 0.004) return;
+  row.progress = value;
+  row.textEl?.style.setProperty('--p', value.toFixed(3));
 }
 function syncLyrics(force = false) {
-  if (!current) { renderBarLyric(); return; }
-  if (lyrics[0]?.at === undefined) {
-    if (lineIndex !== -1) { markLines(-1); lineIndex = -1; }
-    renderBarLyric();
-    return;
-  }
+  if (!current || !lyricRows.length) { renderBarLyric(); return; }
   const time = (seekPending ?? audio.currentTime) - lyricOffset();
   let index = -1;
-  while (index + 1 < lyrics.length && lyrics[index + 1].at <= time) index += 1;
-  if (index !== lineIndex || force) {
-    markLines(index);
-    lineIndex = index;
-    activeSegLine = -1;
-    activeSegIndex = -2;
-    const list = $('lyricLines');
-    const line = list.children[index];
-    if (line && page === 'stage') {
-      const top = list.scrollTop + line.getBoundingClientRect().top - list.getBoundingClientRect().top - (list.clientHeight - line.clientHeight) / 2;
-      list.scrollTo({ top: Math.max(0, top), behavior: reduceMotion.matches ? 'auto' : 'smooth' });
-    } else if (!line && page === 'stage') {
-      list.scrollTop = 0;
-    }
-    renderBarLyric();
+  for (let cursor = 0; cursor < lyricRows.length; cursor += 1) {
+    if (lyricRows[cursor].at <= time) index = cursor;
+    else break;
   }
-  syncWordHighlight(time);
+  if (index !== lyricActive || force) setActiveLyric(index, force);
+  paintLyricFill(time);
 }
 function tick() {
   frame = 0;
@@ -3941,6 +4004,7 @@ function bindStaticEvents() {
     if (take && mixTab === 'mix') drawMixTakeWave();
   }).observe($('mixTakeCanvas'));
   new ResizeObserver(drawWaveform).observe($('waveform'));
+  new ResizeObserver(() => layoutLyrics()).observe($('lyricLines'));
 }
 
 /* ==========================================================================
