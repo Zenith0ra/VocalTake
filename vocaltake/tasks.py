@@ -273,59 +273,90 @@ def _install_stems(jid: str, sid: str, model: str, outdir: Path, input_audio: Pa
     threading.Thread(target=prefetch_song_peaks, args=(sid,), daemon=True).start()
 
 
-def separate_worker(jid: str, sid: str, model: str = DEMUCS_MODEL) -> None:
-    outdir = TMP / f"demucs_{jid}"
-    outdir.mkdir(parents=True, exist_ok=True)  # to_wav / demucs 都要往这里写
-    proc: Optional[subprocess.Popen] = None
-    try:
-        meta = read_meta(sid)
-        source = song_dir(sid) / meta["file"]
-        input_audio = source
-        if source.suffix.lower() != ".wav":
-            job_update(jid, pct=1.0, msg="准备音轨")
-            input_audio = outdir / "input.wav"
-            to_wav(source, input_audio)
+def _demucs_env() -> Dict[str, str]:
+    # 限制子进程的线程数：demucs 默认会把所有核心占满，开着别的应用会明显卡顿
+    threads = max(2, min(8, (os.cpu_count() or 4) // 2))
+    return dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
+                OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads),
+                OPENBLAS_NUM_THREADS=str(threads), NUMEXPR_NUM_THREADS=str(threads),
+                PATH=f"{Path(FFMPEG).parent}{os.pathsep}{os.environ.get('PATH', '')}")
 
+
+def separate_batch_worker(batch: List[Any], model: str = DEMUCS_MODEL) -> None:
+    """一批同一模型的任务只起一个 demucs 进程。
+
+    demucs 每启动一次都要 import torch 再把模型权重读进显存（约 20 秒），
+    逐首起进程会让「分离 20 首」里有一半时间在重复加载模型。这里把队列里
+    同一模型的歌一次性喂给 demucs（它本来就能接收多个文件），模型只加载一次。
+    """
+    jobs = [(str(item[0]), str(item[1])) for item in batch]
+    workdir = TMP / f"demucs_{uuid.uuid4().hex[:8]}"
+    input_dir = workdir / "input"
+    outdir = workdir / "out"
+    input_dir.mkdir(parents=True, exist_ok=True)
+    outdir.mkdir(parents=True, exist_ok=True)
+    proc: Optional[subprocess.Popen] = None
+    prepared: List[Any] = []  # (jid, sid, 输入文件)
+    diagnostic = ""
+    try:
         interpreter = python_for_demucs()
         if not interpreter:
             raise RuntimeError(
                 "没有找到可用的伴奏分离环境。打包版请在本机安装 Python 与 demucs"
                 "（pip install -r requirements.txt），或把解释器路径写进环境变量 VOTAKE_PYTHON。"
             )
+        for jid, sid in jobs:
+            if _cancelled(jid):
+                continue
+            meta = read_meta(sid)
+            source = song_dir(sid) / meta["file"]
+            # 用 sid 当文件名：demucs 按输入文件名建输出子目录，同名会互相覆盖
+            target = input_dir / f"{sid}.wav"
+            job_update(jid, pct=1.0, msg="准备音轨")
+            if source.suffix.lower() == ".wav":
+                shutil.copy2(source, target)
+            else:
+                to_wav(source, target)
+            prepared.append((jid, sid, target))
+        if not prepared:
+            return
+
         command = [
             interpreter, "-m", "demucs",
             "--two-stems=vocals",
             "-n", model,
             "-o", str(outdir),
-            "--filename", "{stem}.{ext}",
+            # {track} = 输入文件名（我们用的是 sid），每首歌一个子目录，不会互相覆盖
+            "--filename", "{track}/{stem}.{ext}",
             "-d", "cuda" if (GPU or external_cuda(interpreter)) else "cpu",
-            str(input_audio),
+            *[str(path) for _jid, _sid, path in prepared],
         ]
-        # 限制子进程的线程数：demucs 默认会把所有核心占满，开着别的应用会明显卡顿
-        threads = max(2, min(8, (os.cpu_count() or 4) // 2))
-        env = dict(os.environ, PYTHONUTF8="1", PYTHONIOENCODING="utf-8",
-                   OMP_NUM_THREADS=str(threads), MKL_NUM_THREADS=str(threads),
-                   OPENBLAS_NUM_THREADS=str(threads), NUMEXPR_NUM_THREADS=str(threads),
-                   PATH=f"{Path(FFMPEG).parent}{os.pathsep}{os.environ.get('PATH', '')}")
+        # demucs 的「Separating track …」打在 stdout、进度条打在 stderr，
+        # 合成一路读才不会漏（PYTHONUNBUFFERED 保证顺序不乱）
         proc = subprocess.Popen(
-            command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-            creationflags=CREATE_NO_WINDOW, env=env,
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            creationflags=CREATE_NO_WINDOW, env=dict(_demucs_env(), PYTHONUNBUFFERED="1"),
         )
-        job_update(jid, proc=proc, pct=2.0, msg="加载分离模型")
+        for index, (jid, _sid, _path) in enumerate(prepared):
+            # 批次里只有正在跑的那首显示「加载分离模型」，排队的保持排队提示
+            if index == 0:
+                job_update(jid, proc=proc, pct=2.0, msg="加载分离模型")
+            else:
+                job_update(jid, proc=proc)
+
         total_models = 4 if model.endswith("_ft") else 1
         bars_done = 0
-        current = 0.0
+        current_pct = 0.0
         downloaded = 0
+        active: Optional[str] = None
+        active_label = ""
         decoder = codecs.getincrementaldecoder("utf-8")("replace")
         buffer = ""
-        diagnostic = ""
-        assert proc.stderr is not None
+        assert proc.stdout is not None
         while True:
-            chunk = proc.stderr.read(512)
+            chunk = proc.stdout.read(512)
             if not chunk:
                 break
-            if _cancelled(jid):
-                raise JobCancelled()
             decoded = decoder.decode(chunk)
             diagnostic = (diagnostic + decoded)[-1500:]
             buffer += decoded
@@ -337,48 +368,91 @@ def separate_worker(jid: str, sid: str, model: str = DEMUCS_MODEL) -> None:
                 line, buffer = buffer[:index].strip(), buffer[index + 1:]
                 if not line:
                     continue
-                if "bag of" in line:
-                    match = re.search(r"bag of (\d+) models", line)
+                if "Separating track" in line:
+                    # 换下一首歌：进度条重新计数，队列里把它标成「正在分离」
+                    name = line.split("Separating track", 1)[1].strip().strip('"').strip("'")
+                    stem = Path(name.replace("\\", "/")).stem
+                    match = next(((index, item) for index, item in enumerate(prepared)
+                                  if item[1] == stem), None)
                     if match:
-                        total_models = int(match.group(1))
+                        slot, item = match
+                        active = item[0]
+                        bars_done = 0
+                        current_pct = 0.0
+                        active_label = f"第 {slot + 1}/{len(prepared)} 首 · " if len(prepared) > 1 else ""
+                        _begin_batch_item(item[0], slot + 1, len(prepared))
+                    continue
+                if "bag of" in line:
+                    found = re.search(r"bag of (\d+) models", line)
+                    if found:
+                        total_models = int(found.group(1))
                     continue
                 if "B/s" in line or "Downloading" in line:
                     downloaded += 1
-                    job_update(jid, pct=min(9.0, downloaded * 0.5), msg="下载分离模型")
+                    if active:
+                        job_update(active, pct=min(9.0, downloaded * 0.5), msg="下载分离模型")
                     continue
-                match = re.search(r"(\d{1,3})%", line.replace(" ", ""))
-                if not match:
+                found = re.search(r"(\d{1,3})%", line.replace(" ", ""))
+                if not found or not active:
                     continue
-                percent = float(match.group(1))
+                percent = float(found.group(1))
                 if percent >= 99.5:
                     bars_done += 1
-                    current = 0.0
+                    current_pct = 0.0
                 else:
-                    current = percent
-                done = bars_done + current / 100.0
+                    current_pct = percent
+                done = bars_done + current_pct / 100.0
                 pct = 10.0 + 85.0 * min(1.0, done / max(1, total_models))
-                job_update(jid, pct=min(95.0, pct), msg=f"分离中 {min(bars_done, total_models)}/{total_models}")
+                job_update(active, pct=min(95.0, pct),
+                           msg=f"{active_label}分离中 {min(bars_done, total_models)}/{total_models}")
 
         code = proc.wait()
-        if _cancelled(jid):
-            raise JobCancelled()
-        if code != 0:
-            raise RuntimeError(f"Demucs 退出码 {code}：{diagnostic.strip()[-550:]}")
-        _install_stems(jid, sid, model, outdir, input_audio)
-    except JobCancelled:
-        job_update(jid, status="cancelled", msg="已取消", pct=0.0)
-        LOG.info("分离任务 %s 已取消", jid)
+        # 进程结束后统一收结果：中途被取消时，已经跑完的那几首仍然要装上
+        for jid, sid, path in prepared:
+            if _cancelled(jid):
+                continue
+            if (JOBS.get(jid) or {}).get("status") == "queued":
+                # 这一批还没轮到它（例如正在跑的那首被取消，整个进程被结束），
+                # 留在队列里让下一批接着跑，不能算失败
+                continue
+            base = outdir / model / sid
+            if not (base / "vocals.wav").exists() or not (base / "no_vocals.wav").exists():
+                job_fail(jid, f"Demucs 没有输出结果（退出码 {code}）：{diagnostic.strip()[-400:]}")
+                continue
+            try:
+                _install_stems(jid, sid, model, outdir, path)
+            except Exception as error:  # noqa: BLE001
+                job_fail(jid, str(error))
     except Exception as error:  # noqa: BLE001
-        job_fail(jid, str(error))
+        LOG.exception("分离任务失败")
+        for jid, _sid in jobs:
+            if not _cancelled(jid):
+                job_fail(jid, str(error))
     finally:
         _kill_tree(proc)
-        shutil.rmtree(outdir, ignore_errors=True)
-        job_update(jid, proc=None)
+        shutil.rmtree(workdir, ignore_errors=True)
+        for jid, _sid in jobs:
+            job_update(jid, proc=None)
+
+
+def _begin_batch_item(jid: str, index: int = 1, total: int = 1) -> None:
+    """batched demucs 里轮到某一首：把它从排队中移到正在分离。"""
+    with SEP_LOCK:
+        if jid in SEP_QUEUE:
+            SEP_QUEUE.remove(jid)
+        global SEP_ACTIVE
+        SEP_ACTIVE = jid
+    message = f"分离中 · 第 {index}/{total} 首" if total > 1 else "分离中"
+    job_update(jid, status="running", pct=10.0, msg=message)
+    _refresh_queue_positions()
 
 
 # ---------------------------------------------------------------- 分离队列
 # demucs 单个任务就会吃满显卡/CPU 和一大块内存，多首一起跑会让整台电脑卡死，
 # 所以这里做串行队列：同一时刻只跑一个分离任务，其余排队。
+
+# 一次 demucs 进程最多带几首歌：模型只加载一次，队列里有几首就能省几份加载时间
+SEP_BATCH_MAX = 16
 
 SEP_QUEUE: List[str] = []
 SEP_MODELS: Dict[str, str] = {}
@@ -405,25 +479,50 @@ def queue_info() -> Dict[str, Any]:
         return {"active": SEP_ACTIVE, "queued": waiting}
 
 
-def _run_separation(jid: str, sid: str, model: str) -> None:
+def _run_separation(batch: List[Any], model: str) -> None:
     try:
-        separate_worker(jid, sid, model)
+        separate_batch_worker(batch, model)
     finally:
         with SEP_LOCK:
             global SEP_ACTIVE
-            if SEP_ACTIVE == jid:
-                SEP_ACTIVE = None
-            SEP_MODELS.pop(jid, None)
+            SEP_ACTIVE = None
+            for jid, _sid in batch:
+                job = JOBS.get(str(jid)) or {}
+                if job.get("status") == "queued":
+                    # 这一批没轮到它（例如进程被取消），留在队列里下一批继续
+                    continue
+                SEP_MODELS.pop(str(jid), None)
+                if jid in SEP_QUEUE:
+                    SEP_QUEUE.remove(jid)
         _refresh_queue_positions()
         _next_separation()
 
 
+def _queued_batch(model: str, limit: int) -> List[Any]:
+    """从队首挑出同一模型、同一时刻能一起跑的任务（不改动队列）。"""
+    if limit <= 0:
+        return []
+    picked: List[Any] = []
+    with SEP_LOCK:
+        for jid in list(SEP_QUEUE):
+            job = JOBS.get(jid)
+            if not job or job.get("status") != "queued":
+                continue
+            if SEP_MODELS.get(jid, DEMUCS_MODEL) != model:
+                continue
+            picked.append((jid, job.get("sid") or ""))
+            if len(picked) >= limit:
+                break
+    return picked
+
+
 def _next_separation() -> None:
-    """有空位时从队列里取出下一个任务开跑。"""
+    """有空位时从队列里取出下一个任务开跑（同一模型的多首合成一批）。"""
     with SEP_LOCK:
         global SEP_ACTIVE
         if SEP_ACTIVE is not None:
             return
+        head: Optional[Any] = None
         while SEP_QUEUE:
             jid = SEP_QUEUE.pop(0)
             job = JOBS.get(jid)
@@ -431,13 +530,27 @@ def _next_separation() -> None:
                 SEP_MODELS.pop(jid, None)
                 continue
             SEP_ACTIVE = jid
-            sid = job.get("sid") or ""
+            head = (jid, job.get("sid") or "")
             model = SEP_MODELS.get(jid, DEMUCS_MODEL)
-            job_update(jid, status="running", pct=0.0, msg="准备音轨")
-            LOG.info("开始分离任务 %s（队列还剩 %d）", jid, len(SEP_QUEUE))
-            threading.Thread(target=_run_separation, args=(jid, sid, model), daemon=True).start()
             break
+    if head is None:
+        return
+    batch_head = head
+    job_update(batch_head[0], status="running", pct=0.0, msg="准备音轨")
+    threading.Thread(target=_delayed_start, args=(batch_head, model), daemon=True).start()
     _refresh_queue_positions()
+
+
+# 多选一次提交的是几十个并发请求，先等一小会儿把同一批任务收进队列，
+# 再合成一次 demucs 调用；否则第一批只装进一两首，省不下模型加载时间。
+BATCH_GRACE = 1.4
+
+
+def _delayed_start(head: Any, model: str) -> None:
+    time.sleep(BATCH_GRACE)
+    batch = [head, *_queued_batch(model, SEP_BATCH_MAX - 1)]
+    LOG.info("开始分离 %d 首（队列还剩 %d）", len(batch), len(SEP_QUEUE))
+    _run_separation(batch, model)
 
 
 def start_separation(sid: str, model: str = DEMUCS_MODEL) -> str:

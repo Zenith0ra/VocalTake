@@ -162,43 +162,48 @@ class ServerTests(unittest.TestCase):
 
 
 class SeparationQueueTests(unittest.TestCase):
-    """多首一起分离时只能有一个任务真正在跑，否则会把整机拖死。"""
+    """多首一起分离时只起一个 demucs 进程（模型只加载一次），也不会同时跑两批。"""
 
-    def test_separation_runs_one_at_a_time(self):
+    def test_separation_batches_into_one_process(self):
         from vocaltake import tasks
 
+        batches = []
         running = 0
         peak = 0
-        order = []
         lock = threading.Lock()
 
-        def fake_worker(jid, sid, model=tasks.DEMUCS_MODEL):
+        def fake_worker(batch, model=tasks.DEMUCS_MODEL):
             nonlocal running, peak
             with lock:
                 running += 1
                 peak = max(peak, running)
-                order.append(sid)
-            time.sleep(0.15)
-            with lock:
-                running -= 1
-            tasks.job_done(jid, "完成")
+                batches.append([sid for _jid, sid in batch])
+            try:
+                time.sleep(0.1)
+                for jid, _sid in batch:
+                    tasks.job_done(jid, "完成")
+            finally:
+                with lock:
+                    running -= 1
 
-        original_worker = tasks.separate_worker
+        original_worker = tasks.separate_batch_worker
         original_meta = tasks.read_meta
-        tasks.separate_worker = fake_worker
+        tasks.separate_batch_worker = fake_worker
         tasks.read_meta = lambda sid: {"title": sid, "file": "clip.wav"}
         try:
             jobs = [tasks.start_separation(f"{index:012x}") for index in range(4)]
-            deadline = time.time() + 15
+            deadline = time.time() + 20
             while time.time() < deadline and tasks.running_jobs():
                 time.sleep(0.05)
         finally:
-            tasks.separate_worker = original_worker
+            tasks.separate_batch_worker = original_worker
             tasks.read_meta = original_meta
 
-        self.assertEqual(peak, 1, "同时运行了多个分离任务")
+        self.assertEqual(peak, 1, "同时跑了两批分离任务")
         self.assertEqual([job["status"] for job in map(tasks.JOBS.get, jobs)], ["done"] * 4)
-        self.assertEqual(len(order), 4, "有任务没有跑到")
+        # 一次选多首时应该合成一批，而不是每首各起一个进程（每进程都要重新加载模型）
+        self.assertEqual(len(batches), 1, f"分成了 {len(batches)} 批：{batches}")
+        self.assertEqual(len(batches[0]), 4)
 
 
 class ToolchainTests(unittest.TestCase):
