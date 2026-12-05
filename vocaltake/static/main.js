@@ -187,6 +187,8 @@ let videoErrorFor = null;
 
 const jobs = new Map();
 const serverJobs = new Set();
+let serverJobList = [];
+let lastQueueInfo = null;
 let jobsTimer = 0;
 let jobsBusy = false;
 
@@ -277,6 +279,7 @@ function refreshJobPills() {
 }
 
 function applyServerJobs(list) {
+  serverJobList = (list || []).filter(job => job && job.sid);
   const active = new Set();
   for (const job of list) {
     if (!job.sid) continue;
@@ -289,6 +292,7 @@ function applyServerJobs(list) {
   }
   for (const sid of active) serverJobs.add(sid);
   refreshJobPills();
+  renderJobsDrawer();
   if (finished) {
     reloadData({ fallbackSelect: false }).catch(() => {});
     if (current) renderControls();
@@ -468,7 +472,9 @@ function closeMenus() {
   $$('details.menu[open]').forEach(menu => { menu.open = false; });
 }
 function syncScrim() {
-  const open = $('queueDrawer').classList.contains('open') || $('mixDrawer').classList.contains('open');
+  const open = $('queueDrawer').classList.contains('open')
+    || $('mixDrawer').classList.contains('open')
+    || $('jobsDrawer').classList.contains('open');
   $('scrim').classList.toggle('show', open);
 }
 function closeConsole() {
@@ -2902,6 +2908,7 @@ async function separateSelected() {
   refreshJobPills();
   kickJobs();
   if (started) toast(`已加入分离队列 ${started} 首，一次只跑一首，不会拖慢电脑`);
+  if (started > 1) showJobs(true);
 }
 async function uploadVideo(file) {
   if (!current || !file) return;
@@ -3077,6 +3084,7 @@ function addToQueue(song) {
 function showQueue(open) {
   if (open) {
     closeMixDrawer();
+    showJobs(false);
     $('queueDrawer').classList.add('open');
     $('queueDrawer').setAttribute('aria-hidden', 'false');
     $('queueToggle').classList.add('is-on');
@@ -3086,6 +3094,136 @@ function showQueue(open) {
     closeQueueDrawer();
   }
   syncScrim();
+}
+
+/* 分离队列：同时只跑一个 demucs，其余排队；这里能看到进度并逐个/批量取消 */
+function closeJobsDrawer() {
+  $('jobsDrawer').classList.remove('open');
+  $('jobsDrawer').setAttribute('aria-hidden', 'true');
+  $('jobQueueBtn').classList.remove('is-on');
+  syncScrim();
+}
+
+function showJobs(open) {
+  if (open) {
+    closeMixDrawer();
+    closeQueueDrawer();
+    renderJobsDrawer();
+    closeMenus();
+  }
+  $('jobsDrawer').classList.toggle('open', Boolean(open));
+  $('jobsDrawer').setAttribute('aria-hidden', String(!open));
+  $('jobQueueBtn').classList.toggle('is-on', Boolean(open));
+  syncScrim();
+}
+
+function jobStateLabel(job) {
+  if (job.status === 'running') {
+    const pct = Math.max(0, Math.min(100, Math.round(job.pct || 0)));
+    return pct > 0 ? `分离中 ${pct}%` : '分离中';
+  }
+  return '排队中';
+}
+
+function jobRowHTML(job) {
+  const running = job.status === 'running';
+  const pct = running ? Math.max(0, Math.min(100, Number(job.pct) || 0)) : 0;
+  const title = job.title || songs.get(job.sid)?.title || '未命名曲目';
+  const rawMeta = String(job.msg || '');
+  const meta = running
+    ? rawMeta.replace(/^分离中\s*/, '') || '准备音轨'
+    : rawMeta.replace(/^排队中\s*·\s*/, '') || '等待前面的任务完成';
+  const bar = running
+    ? `<div class="job-bar"><i style="width:${pct}%"></i></div>`
+    : '<div class="job-bar is-waiting"></div>';
+  return `<div class="job-row${running ? '' : ' is-queued'}">
+    <div class="job-row-body">
+      <div class="job-row-head">
+        <strong>${esc(title)}</strong>
+        <small class="${running ? 'is-live' : ''}">${esc(jobStateLabel(job))}</small>
+      </div>
+      ${bar}
+      <div class="job-row-meta">${esc(meta)}</div>
+    </div>
+    <button class="icon-btn" type="button" title="取消" aria-label="取消"
+      data-cancel-job="${esc(job.id)}" data-cancel-title="${esc(title)}">${iconSpan('close')}</button>
+  </div>`;
+}
+
+function renderJobsDrawer() {
+  const button = $('jobQueueBtn');
+  const text = $('jobQueueText');
+  const total = serverJobList.length;
+  if (button && text) {
+    button.hidden = total === 0;
+    const running = serverJobList.filter(job => job.status === 'running').length;
+    const waiting = total - running;
+    text.textContent = waiting
+      ? `分离队列 · ${running ? `1 进行中 · ` : ''}${waiting} 排队`
+      : `分离队列 · ${running} 个进行中`;
+  }
+  const list = $('jobsList');
+  const count = $('jobsCount');
+  if (!list || !count) return;
+  if (!total) {
+    count.textContent = '没有正在进行的分离';
+    list.innerHTML = '<div class="queue-empty">' + iconSpan('sparkles')
+      + '<p>在点歌台选中歌曲后点「分离伴奏」，任务会排在这里逐个处理。</p></div>';
+    $('cancelAllJobs').hidden = true;
+    return;
+  }
+  const running = serverJobList.filter(job => job.status === 'running');
+  const waiting = serverJobList.filter(job => job.status !== 'running');
+  count.textContent = running.length
+    ? `正在分离 1 首 · ${waiting.length} 首排队`
+    : `${waiting.length} 首排队`;
+  $('cancelAllJobs').hidden = false;
+  const parts = [];
+  if (running.length) {
+    parts.push('<section class="jobs-section"><h4>正在分离</h4>'
+      + running.map(jobRowHTML).join('') + '</section>');
+  }
+  if (waiting.length) {
+    parts.push('<section class="jobs-section"><h4>排队中</h4>'
+      + waiting.map(jobRowHTML).join('') + '</section>');
+  }
+  list.innerHTML = parts.join('');
+}
+
+async function cancelJob(jid, title) {
+  try {
+    await api('/api/jobs/' + encodeURIComponent(jid), { method: 'DELETE' });
+    toast(title ? `已取消「${title}」的分离` : '已取消分离任务');
+  } catch (error) {
+    toast('取消失败：' + error.message, 'error');
+    return;
+  }
+  await refreshJobs();
+}
+
+async function cancelAllJobs() {
+  if (!serverJobList.length) { toast('没有正在进行的分离'); return; }
+  const ok = await confirmAction('取消全部分离？', '正在分离和排队中的任务都会停下，已经完成的伴奏会保留。', '全部取消');
+  if (!ok) return;
+  try {
+    const result = await api('/api/jobs', { method: 'DELETE' });
+    toast(`已取消 ${result.cancelled || 0} 个分离任务`);
+  } catch (error) {
+    toast('取消失败：' + error.message, 'error');
+    return;
+  }
+  await refreshJobs();
+}
+
+async function refreshJobs() {
+  try {
+    const { jobs: list, queue } = await api('/api/jobs');
+    applyServerJobs(list || []);
+    if (queue) lastQueueInfo = queue;
+  } catch (error) {
+    // 服务端可能正在重启，下一轮轮询会补上
+  }
+  renderJobsDrawer();
 }
 
 /* ==========================================================================
@@ -3943,6 +4081,14 @@ function bindStaticEvents() {
 
   $('queueToggle').onclick = () => showQueue(!$('queueDrawer').classList.contains('open'));
   $('closeQueue').onclick = () => showQueue(false);
+  $('jobQueueBtn').onclick = () => showJobs(!$('jobsDrawer').classList.contains('open'));
+  $('closeJobs').onclick = () => showJobs(false);
+  $('cancelAllJobs').onclick = () => guard(cancelAllJobs());
+  $('batchProgress').onclick = () => showJobs(true);
+  $('jobsList').onclick = event => {
+    const button = event.target.closest('[data-cancel-job]');
+    if (button) { event.stopPropagation(); void cancelJob(button.dataset.cancelJob, button.dataset.cancelTitle || ''); }
+  };
   $('clearQueue').onclick = () => { persist({ queue: [] }); renderQueue(); renderPlayer(); toast('点歌队列已清空'); };
   $('queueList').onclick = event => {
     const action = event.target.closest('[data-action]');
@@ -3963,7 +4109,7 @@ function bindStaticEvents() {
     }
     playQueued(id);
   };
-  $('scrim').onclick = () => { showQueue(false); closeMixDrawer(); closeConsole(); };
+  $('scrim').onclick = () => { showQueue(false); closeMixDrawer(); closeJobsDrawer(); closeConsole(); };
 
   $('stemSeg').onclick = event => {
     const option = event.target.closest('[data-stem]');
@@ -4252,9 +4398,11 @@ function bindStaticEvents() {
     if (event.key === 'Escape') {
       closeMenus();
       closeConsole();
-      if ($('queueDrawer').classList.contains('open') || $('mixDrawer').classList.contains('open')) {
+      if ($('queueDrawer').classList.contains('open') || $('mixDrawer').classList.contains('open')
+        || $('jobsDrawer').classList.contains('open')) {
         showQueue(false);
         closeMixDrawer();
+        closeJobsDrawer();
       }
       return;
     }

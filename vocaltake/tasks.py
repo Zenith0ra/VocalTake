@@ -109,14 +109,50 @@ def cancel_job(jid: str) -> Dict[str, Any]:
                 SEP_QUEUE.remove(jid)
             SEP_MODELS.pop(jid, None)
         _refresh_queue_positions()
-    if proc is not None and proc.poll() is None:
+    _kill_tree(proc)
+    LOG.info("取消任务 %s", jid)
+    return {"ok": True, "job": job_public(job)}
+
+
+def cancel_all_jobs() -> Dict[str, Any]:
+    """把正在跑和排队中的分离任务全部取消。"""
+    with JOBS_LOCK:
+        targets = [(jid, job.get("status"), job.get("proc"))
+                   for jid, job in JOBS.items()
+                   if job.get("status") in ("running", "queued")]
+    stopped = 0
+    for jid, status, proc in targets:
+        if status == "running":
+            _kill_tree(proc)
+        stopped += 1
+    with SEP_LOCK:
+        SEP_QUEUE.clear()
+        SEP_MODELS.clear()
+    for jid, _status, _proc in targets:
+        job_update(jid, status="cancelled", msg="已取消", error=None)
+    _refresh_queue_positions()
+    if stopped:
+        LOG.info("已取消 %d 个分离任务", stopped)
+    return {"ok": True, "cancelled": stopped}
+
+
+
+def _kill_tree(proc: Optional[subprocess.Popen]) -> None:
+    """连同子进程一起结束：demucs 会再拉起解释器进程，只 kill 父进程会留下孤儿。"""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=CREATE_NO_WINDOW, timeout=15)
+        else:
+            proc.kill()
+    except (OSError, subprocess.SubprocessError):
         try:
             proc.kill()
         except OSError:
             pass
-    LOG.info("取消任务 %s", jid)
-    return {"ok": True, "job": job_public(job)}
-
 
 _CUDA_CACHE: Dict[str, bool] = {}
 
@@ -275,7 +311,7 @@ def separate_worker(jid: str, sid: str, model: str = DEMUCS_MODEL) -> None:
             command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
             creationflags=CREATE_NO_WINDOW, env=env,
         )
-        job_update(jid, proc=proc)
+        job_update(jid, proc=proc, pct=2.0, msg="加载分离模型")
         total_models = 4 if model.endswith("_ft") else 1
         bars_done = 0
         current = 0.0
@@ -335,11 +371,7 @@ def separate_worker(jid: str, sid: str, model: str = DEMUCS_MODEL) -> None:
     except Exception as error:  # noqa: BLE001
         job_fail(jid, str(error))
     finally:
-        if proc is not None and proc.poll() is None:
-            try:
-                proc.kill()
-            except OSError:
-                pass
+        _kill_tree(proc)
         shutil.rmtree(outdir, ignore_errors=True)
         job_update(jid, proc=None)
 
@@ -538,7 +570,7 @@ def start_music_sync(audio_dir: Optional[str] = None, lyrics_dir: Optional[str] 
 
 
 __all__ = [
-    "JOBS", "JOBS_LOCK", "GPU", "GPU_NAME", "GPU_READY", "cancel_job", "detect_gpu",
+    "JOBS", "JOBS_LOCK", "GPU", "GPU_NAME", "GPU_READY", "cancel_all_jobs", "cancel_job", "detect_gpu",
     "gpu_ready", "job_done", "job_fail", "job_public", "job_update", "new_job",
     "running_jobs", "queue_info", "start_gpu_probe", "start_music_sync", "start_separation",
     "sync_music_worker", "SYNC_STATE", "SYNC_LOCK",

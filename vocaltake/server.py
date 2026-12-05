@@ -101,6 +101,7 @@ from .tasks import (
     GPU,
     GPU_NAME,
     SYNC_STATE,
+    cancel_all_jobs,
     cancel_job,
     gpu_ready,
     job_public,
@@ -608,6 +609,11 @@ def api_job(jid: str):
     if not job:
         raise HTTPException(404, "任务不存在")
     return job_public(job)
+
+
+@app.delete("/api/jobs")
+def api_cancel_all_jobs():
+    return cancel_all_jobs()
 
 
 @app.delete("/api/jobs/{jid}")

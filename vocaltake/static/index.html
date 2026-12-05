@@ -18,8 +18,8 @@
       } catch (error) { /* 隐私模式下忽略 */ }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=79">
-  <script type="module" src="main.js?v=79"></script>
+  <link rel="stylesheet" href="styles.css?v=83">
+  <script type="module" src="main.js?v=83"></script>
 </head>
 <body>
   <header class="app-frame" id="appFrame" aria-hidden="true">
@@ -177,6 +177,9 @@
               <p id="librarySub">共 0 首歌曲 · 挑一首开始今天的演唱</p>
             </div>
             <div class="view-head-actions">
+              <button class="btn btn-ghost btn-sm" id="jobQueueBtn" type="button" title="查看伴奏分离队列" hidden>
+                <span data-icon="sparkles"></span><span id="jobQueueText">分离队列</span>
+              </button>
               <button class="btn btn-ghost btn-sm" id="syncMusic" type="button" title="从本地音乐目录同步歌曲和歌词">
                 <span data-icon="refresh"></span><span id="syncMusicText">同步 Music</span>
               </button>
@@ -664,6 +667,25 @@
     </div>
     <footer class="drawer-foot">
       <button class="btn btn-primary" type="button" data-go="library"><span data-icon="plus"></span>去点歌台</button>
+    </footer>
+  </aside>
+
+  <!-- ============================== 分离队列 ============================== -->
+  <aside class="queue-drawer" id="jobsDrawer" aria-label="伴奏分离队列" aria-hidden="true">
+    <header class="drawer-head">
+      <div>
+        <span class="drawer-eyebrow">Separation</span>
+        <h3>分离队列</h3>
+        <p id="jobsCount">没有正在进行的分离</p>
+      </div>
+      <button class="icon-btn" id="closeJobs" type="button" title="收起" aria-label="收起分离队列" data-icon="close"></button>
+    </header>
+    <div class="queue-body">
+      <div id="jobsList"></div>
+    </div>
+    <footer class="drawer-foot drawer-foot-row">
+      <button class="btn btn-ghost btn-sm" id="cancelAllJobs" type="button">全部取消</button>
+      <button class="btn btn-primary btn-sm" type="button" data-go="library">去点歌台</button>
     </footer>
   </aside>
 
