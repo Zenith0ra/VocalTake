@@ -18,8 +18,8 @@
       } catch (error) { /* 隐私模式下忽略 */ }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=63">
-  <script type="module" src="main.js?v=63"></script>
+  <link rel="stylesheet" href="styles.css?v=67">
+  <script type="module" src="main.js?v=67"></script>
 </head>
 <body>
   <header class="app-frame" id="appFrame" aria-hidden="true">
@@ -314,6 +314,10 @@
                   <p>搜索在线歌词，或导入 LRC 文件。</p>
                   <button class="btn btn-glass btn-sm" id="lyricsAdd" type="button"><span data-icon="plus"></span>添加歌词</button>
                 </div>
+              </div>
+
+              <div class="lyric-lane" id="lyricLaneWrap" hidden>
+                <canvas id="lyricLane" aria-hidden="true"></canvas>
               </div>
             </div>
 

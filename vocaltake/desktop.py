@@ -13,8 +13,7 @@ import webview
 from .config import LOG
 
 USER32 = ctypes.windll.user32
-WM_NCLBUTTONDOWN = 0x00A1
-HTCAPTION = 2
+SWP_NOSIZE = 0x0001
 SWP_NOZORDER = 0x0004
 SWP_NOACTIVATE = 0x0010
 VK_LBUTTON = 0x01
@@ -31,6 +30,7 @@ class WindowState:
         self._maximized = False
         self._restore_rect = None
         self._hwnd = 0
+        self._dragging = False
 
     def set_recording(self, active):
         self.recording = bool(active)
@@ -48,13 +48,48 @@ class WindowState:
         return self._hwnd
 
     def window_drag(self):
-        """标题栏拖动：交给系统处理，鼠标松开自动结束。"""
+        """顶栏拖动：后台线程跟着鼠标走，松开即停。
+
+        WinForms 的无边框窗口不响应 WM_NCLBUTTONDOWN/HTCAPTION（系统移动循环进不去），
+        所以和缩放一样自己跟手；这里用后台线程，避免长时间占住 JS 桥接线程。
+        """
         handle = self.hwnd()
         if not handle:
             return False
-        USER32.ReleaseCapture()
-        USER32.SendMessageW(handle, WM_NCLBUTTONDOWN, HTCAPTION, 0)
+        if self._dragging:
+            return True
+        self._dragging = True
+        threading.Thread(target=self._drag_loop, args=(handle,), daemon=True).start()
         return True
+
+    def _drag_loop(self, handle):
+        try:
+            point = wintypes.POINT()
+            USER32.GetCursorPos(ctypes.byref(point))
+            if self._maximized and self._restore_rect:
+                self._maximized = False
+                left, top, right, bottom = self._restore_rect
+                width, height = right - left, bottom - top
+                USER32.SetWindowPos(
+                    handle, 0, point.x - width // 2, max(0, point.y - 18), width, height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+                USER32.GetCursorPos(ctypes.byref(point))
+            rect = wintypes.RECT()
+            USER32.GetWindowRect(handle, ctypes.byref(rect))
+            start_x, start_y = point.x, point.y
+            left, top = rect.left, rect.top
+            LOG.debug("拖动开始 光标=%s,%s 窗口=%s,%s", start_x, start_y, left, top)
+            while USER32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
+                USER32.GetCursorPos(ctypes.byref(point))
+                USER32.SetWindowPos(
+                    handle, 0, left + (point.x - start_x), top + (point.y - start_y), 0, 0,
+                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                )
+                time.sleep(0.012)
+            LOG.debug("拖动结束 光标=%s,%s", point.x, point.y)
+        finally:
+            self._dragging = False
 
     def window_minimize(self):
         if self._window:

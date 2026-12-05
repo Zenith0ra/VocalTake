@@ -383,6 +383,8 @@ function applyTheme(theme, announce = false, options = {}) {
   }
   syncThemeOptions();
   drawWaveform();
+  laneBitmapKey = '';
+  drawLyricLane();
   if (announce) toast('已切换到「' + THEME_NAMES[next] + '」');
 }
 function cycleTheme() {
@@ -1867,6 +1869,7 @@ function renderLyrics() {
   $('lyricLines').hidden = !lyrics.length;
   $('lyricsEmpty').hidden = Boolean(lyrics.length);
   if (!timed) {
+    $('lyricLaneWrap').hidden = true;
     $('lyricLines').innerHTML = lyrics.length
       ? `<div class="lyric-track">${lyrics.map(line => `<p class="lyric-line"><span class="lyric-text">${esc(line.body) || '&nbsp;'}</span></p>`).join('')}</div>`
       : '';
@@ -1899,8 +1902,10 @@ function renderLyrics() {
           progress: -1
         }))
       : [];
-    return { el, at: line.at, end: line.end, segs, textEl: el.querySelector('.lyric-text'), progress: -1 };
+    return { el, at: line.at, end: line.end, segs, textEl: el.querySelector('.lyric-text'), text: line.body || '', progress: -1 };
   });
+  $('lyricLaneWrap').hidden = false;
+  ensureLanePeaks();
   layoutLyrics();
   syncLyrics(true);
 }
@@ -1920,7 +1925,8 @@ function layoutLyrics() {
 }
 function centerLyricRow(index, instant) {
   if (!lyricTrackEl) return;
-  const row = lyricRows[index];
+  // 还没唱到第一句时，把第一行摆到中间，而不是让整条歌词停在顶部
+  const row = lyricRows[index] || (index < 0 ? lyricRows[0] : null);
   const box = $('lyricLines');
   // 面板还没显示(高度为 0)时先不动，等 ResizeObserver 再来一次
   if (!box.clientHeight) return;
@@ -1974,8 +1980,232 @@ function paintLyricFill(time) {
   row.progress = value;
   row.textEl?.style.setProperty('--p', value.toFixed(3));
 }
+/* 歌词时间轴：把「此刻之前 1.6s + 之后 8.4s」放大成一条进度带。
+   底纹是这一段的声线波形，上面按时间画出每一句和每个字的起唱位置。 */
+const LANE_PAST = 1.6;
+const LANE_AHEAD = 8.4;
+let lanePeaks = [];
+let lanePeaksSong = '';
+let laneBitmap = null;
+let laneBitmapKey = '';
+let laneFont = '';
+
+function laneVar(name, fallback) {
+  // 主题变量挂在 .view-stage 上，从时间轴自己的元素取才能继承到
+  const host = document.getElementById('lyricLaneWrap') || document.documentElement;
+  const value = getComputedStyle(host).getPropertyValue(name).trim();
+  return value || fallback;
+}
+let lanePaletteCache = null;
+let lanePaletteKey = '';
+// 浅色主题下歌词块不能再用白色，跟着主题变量走
+function lanePalette() {
+  const key = document.documentElement.dataset.theme || 'night';
+  if (lanePaletteCache && lanePaletteKey === key) return lanePaletteCache;
+  lanePaletteKey = key;
+  lanePaletteCache = {
+    primary: laneVar('--primary', '#ff4d6d'),
+    block: laneVar('--lane-block', 'rgba(255,255,255,.06)'),
+    blockLive: laneVar('--lane-block-live', 'rgba(255,255,255,.11)'),
+    blockPast: laneVar('--lane-block-past', 'rgba(255,255,255,.03)'),
+    text: laneVar('--lane-text', 'rgba(255,255,255,.62)'),
+    textLive: laneVar('--lane-text-live', 'rgba(255,255,255,.96)'),
+    textPast: laneVar('--lane-text-past', 'rgba(255,255,255,.34)'),
+    tick: laneVar('--lane-tick', 'rgba(255,255,255,.22)'),
+    tickPast: laneVar('--lane-tick', 'rgba(255,255,255,.10)'),
+    hint: laneVar('--lane-hint', 'rgba(255,255,255,.5)'),
+  };
+  return lanePaletteCache;
+}
+function buildLaneBitmap() {
+  const key = `${document.documentElement.dataset.theme}|${lanePeaks.length}`;
+  if (key === laneBitmapKey && laneBitmap) return;
+  laneBitmapKey = key;
+  const color = lanePalette().primary;
+  const count = lanePeaks.length;
+  if (!count) { laneBitmap = null; return; }
+  const width = 2400;
+  const height = 64;
+  const off = document.createElement('canvas');
+  off.width = width;
+  off.height = height;
+  const context = off.getContext('2d');
+  const bars = Math.min(width, count);
+  context.fillStyle = color;
+  for (let index = 0; index < bars; index += 1) {
+    const peak = Math.sqrt(clamp(Number(lanePeaks[Math.floor(index * count / bars)]) || 0, 0, 1));
+    const half = Math.max(0.6, peak * (height / 2 - 2));
+    context.fillRect(index * width / bars, height / 2 - half, Math.max(1, width / bars - 0.4), half * 2);
+  }
+  laneBitmap = off;
+}
+function ensureLanePeaks() {
+  if (!current || lanePeaksSong === current.id) return;
+  const id = current.id;
+  lanePeaksSong = id;
+  lanePeaks = [];
+  laneBitmap = null;
+  laneBitmapKey = '';
+  const track = current.has_stems ? 'vocals' : 'original';
+  api(`${songPath(id)}/peaks?stem=${track}&buckets=4000`)
+    .then(result => {
+      if (lanePeaksSong !== id) return;
+      lanePeaks = Array.isArray(result?.peaks) ? result.peaks : [];
+      buildLaneBitmap();
+      drawLyricLane();
+    })
+    .catch(() => {});
+}
+function drawLyricLane() {
+  const wrap = $('lyricLaneWrap');
+  const canvas = $('lyricLane');
+  if (!wrap || !canvas || wrap.hidden) return;
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width < 40 || rect.height < 18) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelWidth = Math.round(rect.width * dpr);
+  const pixelHeight = Math.round(rect.height * dpr);
+  if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
+    canvas.width = pixelWidth;
+    canvas.height = pixelHeight;
+  }
+  const context = canvas.getContext('2d');
+  const width = rect.width;
+  const height = rect.height;
+  context.setTransform(dpr, 0, 0, dpr, 0, 0);
+  context.clearRect(0, 0, width, height);
+  if (!current || !lyricRows.length) return;
+  const palette = lanePalette();
+  const primary = palette.primary;
+  const time = (seekPending ?? audio.currentTime) - lyricOffset();
+  const span = LANE_PAST + LANE_AHEAD;
+  const headX = (LANE_PAST / span) * width;
+  const xAt = value => headX + ((value - time) / span) * width;
+  const duration = Number(current.duration) || 0;
+
+  if (!laneBitmap && lanePeaks.length) buildLaneBitmap();
+  if (laneBitmap && duration > 0) {
+    const total = 2400;
+    let sourceX = ((time - LANE_PAST) / duration) * total;
+    let sourceWidth = (span / duration) * total;
+    let destX = 0;
+    let destWidth = width;
+    if (sourceX < 0) {
+      const cut = Math.min(destWidth, (-sourceX / sourceWidth) * width);
+      destX += cut;
+      destWidth -= cut;
+      sourceWidth += sourceX;
+      sourceX = 0;
+    }
+    if (sourceX + sourceWidth > total) {
+      const overflow = sourceX + sourceWidth - total;
+      destWidth = Math.max(0, destWidth - (overflow / sourceWidth) * destWidth);
+      sourceWidth = total - sourceX;
+    }
+    if (sourceWidth > 0 && destWidth > 0) {
+      const paint = alpha => {
+        context.save();
+        context.globalAlpha = alpha;
+        context.drawImage(laneBitmap, sourceX, 0, sourceWidth, 64, destX, 4, destWidth, height - 11);
+        context.restore();
+      };
+      paint(0.15);
+      // 已经唱过的那一半再亮一层，进度一眼可读
+      context.save();
+      context.beginPath();
+      context.rect(0, 0, headX, height);
+      context.clip();
+      paint(0.26);
+      context.restore();
+    }
+  }
+
+  const top = 9;
+  const bottom = height - 13;
+  laneFont = laneFont || `600 12px ${getComputedStyle(lyricRows[0]?.el || document.body).fontFamily}`;
+  context.font = laneFont;
+  context.textBaseline = 'middle';
+  for (const row of lyricRows) {
+    const startX = xAt(row.at);
+    const endX = xAt(row.end);
+    if (endX < -30 || startX > width + 30) continue;
+    const x1 = Math.max(2, startX);
+    const x2 = Math.min(width - 2, Math.max(x1 + 3, endX));
+    const live = time >= row.at && time < row.end;
+    const past = time >= row.end;
+    context.beginPath();
+    if (context.roundRect) context.roundRect(x1, top, x2 - x1, bottom - top, 7);
+    else context.rect(x1, top, x2 - x1, bottom - top);
+    context.fillStyle = live ? palette.blockLive : past ? palette.blockPast : palette.block;
+    context.fill();
+    if (live) {
+      context.save();
+      context.clip();
+      context.globalAlpha = 0.17;
+      context.fillStyle = primary;
+      context.fillRect(x1, top, clamp(xAt(time), x1, x2) - x1, bottom - top);
+      context.restore();
+    }
+    if (row.segs.length && x2 - x1 > 26) {
+      context.save();
+      context.beginPath();
+      context.rect(x1, top, x2 - x1, bottom - top);
+      context.clip();
+      context.strokeStyle = past ? palette.tickPast : palette.tick;
+      context.lineWidth = 1;
+      for (const seg of row.segs) {
+        const tickX = Math.round(xAt(seg.at)) + 0.5;
+        if (tickX <= x1 + 1 || tickX >= x2 - 1) continue;
+        context.beginPath();
+        context.moveTo(tickX, top + 4);
+        context.lineTo(tickX, bottom - 4);
+        context.stroke();
+      }
+      context.restore();
+    }
+    if (row.text && x2 - x1 > 34) {
+      context.save();
+      context.beginPath();
+      context.rect(x1, top, x2 - x1, bottom - top);
+      context.clip();
+      context.fillStyle = live ? palette.textLive : past ? palette.textPast : palette.text;
+      context.fillText(row.text, x1 + 8, (top + bottom) / 2 + 0.5);
+      context.restore();
+    }
+  }
+  // 前奏太长、下一句还不在窗口里时给个提示，别让带子空着
+  const upcoming = lyricRows.find(row => row.at > time + LANE_AHEAD);
+  const anyVisible = lyricRows.some(row => row.end > time - LANE_PAST && row.at < time + LANE_AHEAD);
+  if (!anyVisible && upcoming) {
+    const seconds = Math.max(1, Math.round(upcoming.at - time));
+    const label = `${seconds} 秒后：${upcoming.text || ''}`;
+    const boxWidth = Math.min(width - 20, context.measureText(label).width + 22);
+    const x = width - boxWidth - 8;
+    context.beginPath();
+    if (context.roundRect) context.roundRect(x, top, boxWidth, bottom - top, 7);
+    else context.rect(x, top, boxWidth, bottom - top);
+    context.fillStyle = palette.block;
+    context.fill();
+    context.save();
+    context.beginPath();
+    context.rect(x, top, boxWidth, bottom - top);
+    context.clip();
+    context.fillStyle = palette.hint;
+    context.fillText(label, x + 11, (top + bottom) / 2 + 0.5);
+    context.restore();
+  }
+  context.fillStyle = primary;
+  context.fillRect(headX - 0.75, 3, 1.5, height - 9);
+  context.beginPath();
+  context.arc(headX, 3.5, 2.6, 0, Math.PI * 2);
+  context.fill();
+}
 function syncLyrics(force = false) {
-  if (!current || !lyricRows.length) { renderBarLyric(); return; }
+  if (!current || !lyricRows.length) {
+    $('lyricLaneWrap').hidden = true;
+    renderBarLyric();
+    return;
+  }
   const time = (seekPending ?? audio.currentTime) - lyricOffset();
   let index = -1;
   for (let cursor = 0; cursor < lyricRows.length; cursor += 1) {
@@ -1984,6 +2214,7 @@ function syncLyrics(force = false) {
   }
   if (index !== lyricActive || force) setActiveLyric(index, force);
   paintLyricFill(time);
+  drawLyricLane();
 }
 function tick() {
   frame = 0;
@@ -4140,6 +4371,7 @@ function bindStaticEvents() {
   }).observe($('mixTakeCanvas'));
   new ResizeObserver(drawWaveform).observe($('waveform'));
   new ResizeObserver(() => layoutLyrics()).observe($('lyricLines'));
+  new ResizeObserver(() => drawLyricLane()).observe($('lyricLaneWrap'));
 }
 
 /* ==========================================================================

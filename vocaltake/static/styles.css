@@ -1789,6 +1789,14 @@ kbd {
   --stage-lyric-current: #ffffff;
   --lyric-unsung: rgba(255, 255, 255, .56);
   --lyric-dim: .38;
+  --lane-block: rgba(255, 255, 255, .055);
+  --lane-block-live: rgba(255, 255, 255, .11);
+  --lane-block-past: rgba(255, 255, 255, .03);
+  --lane-text: rgba(255, 255, 255, .62);
+  --lane-text-live: rgba(255, 255, 255, .96);
+  --lane-text-past: rgba(255, 255, 255, .34);
+  --lane-tick: rgba(255, 255, 255, .22);
+  --lane-hint: rgba(255, 255, 255, .5);
   --stage-empty-a: rgba(5, 6, 10, .55);
   --stage-empty-b: rgba(5, 6, 10, .90);
   --stage-empty-veil: rgba(4, 5, 9, .34);
@@ -1823,6 +1831,14 @@ kbd {
   --stage-lyric-current: #171923;
   --lyric-unsung: rgba(23, 25, 35, .60);
   --lyric-dim: .52;
+  --lane-block: rgba(23, 25, 35, .085);
+  --lane-block-live: rgba(23, 25, 35, .16);
+  --lane-block-past: rgba(23, 25, 35, .045);
+  --lane-text: rgba(23, 25, 35, .72);
+  --lane-text-live: rgba(23, 25, 35, .94);
+  --lane-text-past: rgba(23, 25, 35, .38);
+  --lane-tick: rgba(23, 25, 35, .28);
+  --lane-hint: rgba(23, 25, 35, .55);
   --stage-empty-a: rgba(245, 246, 249, .55);
   --stage-empty-b: rgba(245, 246, 249, .90);
   --stage-empty-veil: rgba(255, 255, 255, .20);
@@ -1856,6 +1872,14 @@ kbd {
   --stage-lyric-current: #f2f7ff;
   --lyric-unsung: rgba(242, 247, 255, .54);
   --lyric-dim: .40;
+  --lane-block: rgba(242, 247, 255, .055);
+  --lane-block-live: rgba(242, 247, 255, .11);
+  --lane-block-past: rgba(242, 247, 255, .03);
+  --lane-text: rgba(242, 247, 255, .62);
+  --lane-text-live: rgba(242, 247, 255, .96);
+  --lane-text-past: rgba(242, 247, 255, .34);
+  --lane-tick: rgba(242, 247, 255, .22);
+  --lane-hint: rgba(242, 247, 255, .52);
   --stage-empty-a: rgba(2, 7, 14, .50);
   --stage-empty-b: rgba(2, 7, 14, .88);
   --stage-empty-veil: rgba(2, 7, 14, .30);
@@ -2229,6 +2253,22 @@ kbd {
 .lyrics-empty strong { font-size: 16px; font-weight: 600; }
 .lyrics-empty p { font-size: 14px; color: var(--text-3); }
 .lyrics-empty .btn { margin-top: 5px; height: 24px; flex: 0 0 auto; }
+
+/* 歌词时间轴：把当前时刻前后几秒放大成一条可读的进度带 */
+.lyric-lane {
+  position: relative;
+  flex: 0 0 auto;
+  height: 58px;
+  border: 1px solid var(--stage-panel-border);
+  border-radius: 14px;
+  background-color: var(--stage-panel-solid);
+  background-image: linear-gradient(180deg, var(--stage-panel-bg-2), var(--stage-panel-bg-3));
+  overflow: hidden;
+}
+.lyric-lane canvas { display: block; width: 100%; height: 100%; }
+.stage-main.is-mv .lyric-lane { display: none; }
+@media (max-height: 800px) { .lyric-lane { height: 50px; } }
+@media (max-width: 900px) { .lyric-lane { height: 46px; } }
 
 .stage-console {
   position: relative;
