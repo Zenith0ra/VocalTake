@@ -4,18 +4,122 @@ import os
 import socket
 import threading
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 import uvicorn
 import webview
 
+from .config import LOG
+
+USER32 = ctypes.windll.user32
+WM_NCLBUTTONDOWN = 0x00A1
+HTCAPTION = 2
+SWP_NOZORDER = 0x0004
+SWP_NOACTIVATE = 0x0010
+VK_LBUTTON = 0x01
+SPI_GETWORKAREA = 0x0030
+WINDOW_TITLE = "录唱间 · VocalTake"
+
 
 class WindowState:
+    """暴露给前端的 js_api：录音状态 + 无边框窗口的拖动/缩放/最小化。"""
+
     def __init__(self):
         self.recording = False
+        self._window = None
+        self._maximized = False
+        self._restore_rect = None
+        self._hwnd = 0
 
     def set_recording(self, active):
         self.recording = bool(active)
+
+    # ---- 无边框窗口 -------------------------------------------------------
+    def hwnd(self):
+        if self._hwnd:
+            return self._hwnd
+        # pywebview 的 window.native 在 6.x 上是 WebView 端的 JS 代理，取句柄会递归；
+        # 直接按窗口标题找 HWND 更可靠（应用本身是单实例）。
+        handle = USER32.FindWindowW(None, WINDOW_TITLE)
+        if handle:
+            self._hwnd = int(handle)
+        LOG.info("窗口句柄: %s", self._hwnd)
+        return self._hwnd
+
+    def window_drag(self):
+        """标题栏拖动：交给系统处理，鼠标松开自动结束。"""
+        handle = self.hwnd()
+        if not handle:
+            return False
+        USER32.ReleaseCapture()
+        USER32.SendMessageW(handle, WM_NCLBUTTONDOWN, HTCAPTION, 0)
+        return True
+
+    def window_minimize(self):
+        if self._window:
+            self._window.minimize()
+        return True
+
+    def window_toggle_maximize(self):
+        """无边框窗口自己处理最大化，避免盖住任务栏。"""
+        handle = self.hwnd()
+        LOG.info("window_toggle_maximize hwnd=%s max=%s", handle, self._maximized)
+        if not handle:
+            return False
+        if self._maximized and self._restore_rect:
+            left, top, right, bottom = self._restore_rect
+        else:
+            rect = wintypes.RECT()
+            USER32.GetWindowRect(handle, ctypes.byref(rect))
+            self._restore_rect = (rect.left, rect.top, rect.right, rect.bottom)
+            area = wintypes.RECT()
+            USER32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(area), 0)
+            left, top, right, bottom = area.left, area.top, area.right, area.bottom
+        USER32.SetWindowPos(
+            handle, 0, left, top, right - left, bottom - top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+        self._maximized = not self._maximized
+        return self._maximized
+
+    def window_close(self):
+        if self._window:
+            self._window.destroy()
+        return True
+
+    def window_resize(self, edge):
+        """按住窗口边缘拖拽缩放（无边框窗口自带没有尺寸手柄）。"""
+        handle = self.hwnd()
+        if not handle:
+            return False
+        edge = str(edge or "")
+        point = wintypes.POINT()
+        rect = wintypes.RECT()
+        USER32.GetCursorPos(ctypes.byref(point))
+        USER32.GetWindowRect(handle, ctypes.byref(rect))
+        start_x, start_y = point.x, point.y
+        left, top, right, bottom = rect.left, rect.top, rect.right, rect.bottom
+        min_width, min_height = 780, 600
+        while USER32.GetAsyncKeyState(VK_LBUTTON) & 0x8000:
+            USER32.GetCursorPos(ctypes.byref(point))
+            dx, dy = point.x - start_x, point.y - start_y
+            new_left, new_top, new_right, new_bottom = left, top, right, bottom
+            if "w" in edge:
+                new_left = min(left + dx, right - min_width)
+            if "e" in edge:
+                new_right = max(right + dx, left + min_width)
+            if "n" in edge:
+                new_top = min(top + dy, bottom - min_height)
+            if "s" in edge:
+                new_bottom = max(bottom + dy, top + min_height)
+            USER32.SetWindowPos(
+                handle, 0, new_left, new_top,
+                new_right - new_left, new_bottom - new_top,
+                SWP_NOZORDER | SWP_NOACTIVATE,
+            )
+            time.sleep(0.012)
+        return True
 
 
 def main():
@@ -52,9 +156,11 @@ def main():
         profile = Path(os.environ["LOCALAPPDATA"]) / "VocalTake" / "WebView2"
         state = WindowState()
         window = webview.create_window(
-            "录唱间 · VocalTake", f"http://127.0.0.1:{port}/", js_api=state,
+            WINDOW_TITLE, f"http://127.0.0.1:{port}/", js_api=state,
             width=1320, height=850, min_size=(780, 600), background_color="#07080c",
+            frameless=True, easy_drag=False, shadow=True,
         )
+        state._window = window
 
         def can_close():
             if state.recording or any(job["status"] == "running" for job in JOBS.copy().values()):

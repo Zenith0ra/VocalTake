@@ -18,10 +18,34 @@
       } catch (error) { /* 隐私模式下忽略 */ }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=60">
-  <script type="module" src="main.js?v=60"></script>
+  <link rel="stylesheet" href="styles.css?v=63">
+  <script type="module" src="main.js?v=63"></script>
 </head>
 <body>
+  <header class="app-frame" id="appFrame" aria-hidden="true">
+    <span class="app-frame-mark" data-icon="wave"></span>
+    <span class="app-frame-title">录唱间 · VocalTake</span>
+    <div class="app-frame-drag"></div>
+    <div class="app-frame-actions">
+      <button type="button" id="winMin" title="最小化" aria-label="最小化">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h12"/></svg>
+      </button>
+      <button type="button" id="winMax" title="最大化 / 还原" aria-label="最大化">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="1.6"/></svg>
+      </button>
+      <button type="button" id="winClose" class="is-close" title="关闭" aria-label="关闭">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="win-resize" data-resize="n"></div>
+  <div class="win-resize" data-resize="s"></div>
+  <div class="win-resize" data-resize="w"></div>
+  <div class="win-resize" data-resize="e"></div>
+  <div class="win-resize" data-resize="nw"></div>
+  <div class="win-resize" data-resize="ne"></div>
+  <div class="win-resize" data-resize="sw"></div>
+  <div class="win-resize" data-resize="se"></div>
   <div class="app" id="app">
     <aside class="sidebar" aria-label="主导航">
       <a class="brand" href="#/home" aria-label="录唱间首页">
@@ -311,7 +335,7 @@
               <section class="console-block">
                 <div class="console-title"><span data-icon="mic"></span>麦克风 <span class="state-badge" id="micStateBadge">未连接</span></div>
                 <p class="console-hint" id="micLabel">麦克风未连接</p>
-                <div class="console-actions">
+                <div class="console-actions mic">
                   <button class="btn btn-sm" id="mic" type="button">启用麦克风</button>
                   <select class="input input-sm" id="devices" aria-label="麦克风设备" hidden></select>
                 </div>
@@ -885,7 +909,7 @@
         <div><span class="dialog-eyebrow">Confirm</span><h2 id="confirmTitle">确认操作</h2></div>
       </header>
       <p class="confirm-copy" id="confirmText"></p>
-      <footer class="dialog-actions">
+      <footer class="dialog-actions" id="confirmActions">
         <button class="btn" value="cancel" autofocus>取消</button>
         <button class="btn btn-danger" value="confirm">确认</button>
       </footer>

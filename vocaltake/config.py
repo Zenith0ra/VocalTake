@@ -60,6 +60,11 @@ MUSIC_ROOT = Path(os.environ.get("VOTAKE_MUSIC_DIR", str(Path.home() / "Music"))
 LYRICS_LIBRARY = Path(os.environ.get("VOTAKE_LYRICS_DIR", str(MUSIC_ROOT / "歌词")))
 MUSIC_AUDIO = Path(os.environ.get("VOTAKE_MUSIC_AUDIO", str(MUSIC_ROOT / "音频")))
 
+# 这些目录是从哪里来的：env=local.cmd/环境变量指定，home=系统默认位置
+MUSIC_DIRS_FROM_ENV = bool(
+    os.environ.get("VOTAKE_MUSIC_DIR") or os.environ.get("VOTAKE_MUSIC_AUDIO")
+)
+
 for _directory in (DATA, LIB, CACHE, TMP, TRASH, LOGS, RECS):
     _directory.mkdir(parents=True, exist_ok=True)
 

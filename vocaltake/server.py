@@ -35,6 +35,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config
 from .config import (
+    MUSIC_DIRS_FROM_ENV,
     AUDIO_EXT,
     CACHE,
     CREATE_NO_WINDOW,
@@ -247,6 +248,8 @@ def api_state(request: Request) -> Response:
         "defaults": {
             "audio_dir": str(MUSIC_AUDIO),
             "lyrics_dir": str(LYRICS_LIBRARY),
+            # env = 由 local.cmd / 环境变量指定；home = 系统默认的音乐目录
+            "source": "env" if MUSIC_DIRS_FROM_ENV else "home",
         },
         "folder_state": {
             "audio": _dir_state(prefs.audio_dir),
@@ -328,22 +331,55 @@ async def _save_upload(upload: UploadFile, target: Path) -> int:
 
 
 @app.post("/api/songs")
-async def api_import(file: UploadFile = File(...), title: str = Form(""), artist: str = Form("")):
+async def api_import(
+    file: UploadFile = File(...),
+    title: str = Form(""),
+    artist: str = Form(""),
+    mode: str = Form("ask"),
+    target: str = Form(""),
+):
     name = os.path.basename(file.filename or "track")
     ext = Path(name).suffix.lower()
     is_video = ext in VIDEO_EXT
     if ext not in AUDIO_EXT and not is_video:
         raise HTTPException(400, f"不支持的格式 {ext}")
-    sid = new_song_id()
-    staged = TMP / f"song_{sid}"
-    staged.mkdir(parents=True, exist_ok=True)
-    source = staged / (f"video_source{ext}" if is_video else f"original{ext}")
     filename_stem = Path(name).stem
     parsed_title, parsed_artist = split_track_name(filename_stem)
     final_title = (title.strip() or parsed_title)[:200]
     final_artist = (artist.strip() or parsed_artist)[:200]
+    mode = (mode or "ask").strip().lower()
+    if mode not in ("ask", "replace", "keep", "attach"):
+        raise HTTPException(400, "未知的导入方式")
+
+    existing = None
+    if target.strip():
+        if not song_dir(target.strip()).exists():
+            raise HTTPException(404, "目标曲目不存在")
+        existing = read_meta(target.strip())
+    elif mode != "keep":
+        existing = find_duplicate(final_title, final_artist)
+
+    # 同名歌曲：默认把 MV 挂到已有曲目上；已经占着同名资源的才让用户决定
+    if existing and mode == "ask":
+        existing_meta = read_meta(existing["id"])
+        has_video = bool(existing_meta.get("video"))
+        has_audio = bool(existing_meta.get("file"))
+        if is_video and not has_video:
+            mode = "attach"
+        elif not is_video and not has_audio:
+            mode = "attach"
+        else:
+            raise _duplicate_error(existing, "video" if is_video else "audio")
+
+    sid = new_song_id()
+    staged = TMP / f"song_{sid}"
+    staged.mkdir(parents=True, exist_ok=True)
+    source = staged / (f"video_source{ext}" if is_video else f"original{ext}")
     try:
         await _save_upload(file, source)
+        if existing and mode in ("attach", "replace"):
+            return await _merge_into(existing, sid, staged, source, is_video, filename_stem)
+
         if is_video:
             video_duration = await run_in_threadpool(validate_media, source, b": Video:")
             if video_duration <= 0:
@@ -392,6 +428,106 @@ async def api_import(file: UploadFile = File(...), title: str = Form(""), artist
     finally:
         if staged.exists():
             shutil.rmtree(staged, ignore_errors=True)
+
+
+def _identity(text: str) -> str:
+    return re.sub(r"[\s\-_.,，、·・'\"!！?？()（）\[\]【】《》]+", "", (text or "").lower())
+
+
+def _identity_loose(text: str) -> str:
+    """去掉括号里的补充说明再比：“千本桜 (千本樱)” 与 “千本桜” 算同一首。"""
+    stripped = re.sub(r"[\(（\[【][^\)）\]】]*[\)）\]】]", "", text or "")
+    return _identity(stripped) or _identity(text)
+
+
+def find_duplicate(title: str, artist: str) -> Optional[Dict[str, Any]]:
+    """同名曲目：优先歌手也对得上的，同分时取最早导入的那条（用户眼里的“原版”）。"""
+    want_title = _identity(title)
+    want_loose = _identity_loose(title)
+    if not want_title:
+        return None
+    want_artist = _identity(artist)
+    matches: List[tuple] = []
+    for song in INDEX.songs():
+        have_title = _identity(song.get("title", ""))
+        if have_title != want_title and _identity_loose(song.get("title", "")) != want_loose:
+            continue
+        have_artist = _identity(song.get("artist", ""))
+        if want_artist and have_artist and have_artist != want_artist:
+            continue
+        score = 1 if (want_artist and have_artist == want_artist) else 0
+        matches.append((score, song.get("added", 0), song))
+    if not matches:
+        return None
+    matches.sort(key=lambda item: (-item[0], item[1]))
+    return matches[0][2]
+
+
+def _duplicate_error(song: Dict[str, Any], kind: str) -> HTTPException:
+    brief = {
+        "id": song.get("id"),
+        "title": song.get("title") or "",
+        "artist": song.get("artist") or "",
+        "duration": song.get("duration") or 0,
+        "has_video": bool(song.get("has_video") or song.get("video")),
+        "has_stems": bool(song.get("has_stems")),
+    }
+    return HTTPException(409, {"conflict": kind, "existing": brief})
+
+
+async def _merge_into(
+    existing: Dict[str, Any],
+    staged_sid: str,
+    staged: Path,
+    source: Path,
+    is_video: bool,
+    filename_stem: str,
+) -> Dict[str, Any]:
+    """把刚上传的文件挂到已有曲目上：MV 共存，音频则替换并重置分离结果。"""
+    sid = existing["id"]
+    target_dir = song_dir(sid)
+    with SONG_LOCK:
+        meta = read_meta(sid)
+        if is_video:
+            normalized = staged / "video_normalized.mp4"
+            try:
+                await run_in_threadpool(validate_media, source, b": Video:")
+                await run_in_threadpool(normalize_video, source, normalized)
+            except MediaError as error:
+                raise HTTPException(400, str(error)) from error
+            revision = time.time_ns()
+            video_name = f"video_{revision}.mp4"
+            normalized.replace(target_dir / video_name)
+            old_video = meta.get("video")
+            meta["video"] = video_name
+            meta["video_revision"] = revision
+            write_meta(sid, meta)
+            if old_video and old_video != video_name:
+                (target_dir / old_video).unlink(missing_ok=True)
+        else:
+            duration = await run_in_threadpool(validate_media, source, b": Audio:")
+            if duration <= 0:
+                raise HTTPException(400, "无法识别音频或音频文件为空")
+            old_file = meta.get("file")
+            new_name = f"original{source.suffix.lower()}"
+            for stale in target_dir.glob("accompaniment_*.wav"):
+                stale.unlink(missing_ok=True)
+            for stale in target_dir.glob("vocals_*.wav"):
+                stale.unlink(missing_ok=True)
+            source.replace(target_dir / new_name)
+            if old_file and old_file != new_name:
+                (target_dir / old_file).unlink(missing_ok=True)
+            meta["file"] = new_name
+            meta["duration"] = duration
+            meta["has_stems"] = False
+            meta.pop("stem_revision", None)
+            write_meta(sid, meta)
+            attach_local_lyrics(target_dir, meta, filename_stem)
+        INDEX.touch_song(meta)
+    if not is_video:
+        job = _auto_separate(sid)
+        return {**meta, "replaced": True, **({"job": job} if job else {})}
+    return {**meta, "merged": True}
 
 
 def _auto_separate(sid: str) -> Optional[str]:

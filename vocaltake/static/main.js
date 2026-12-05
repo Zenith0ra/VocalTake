@@ -126,6 +126,8 @@ let instLevel = store.get('vt-inst-level') == null ? 100 : clamp(Number(store.ge
 let vocalLevel = clamp(Number(store.get('vt-vocal-level')) || 0, 0, 100);
 let guideSource = '';
 let peaks = [];
+let vocalPeaks = [];
+let peaksToken = 0;
 let lyrics = [];
 let lyricBase = 0;
 let lineIndex = -1;
@@ -198,8 +200,16 @@ async function api(path, options) {
   const response = await fetch(path, options);
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    const message = typeof body?.detail === 'string' ? body.detail : '请求失败（' + response.status + '）';
-    throw new Error(message);
+    const detail = body?.detail;
+    const message = typeof detail === 'string'
+      ? detail
+      : detail?.conflict
+        ? `曲库里已经有《${detail.existing?.title || ''}》了`
+        : '请求失败（' + response.status + '）';
+    const error = new Error(message);
+    error.status = response.status;
+    error.detail = detail;
+    throw error;
   }
   if (response.status === 204) return null;
   const type = response.headers.get('content-type') || '';
@@ -944,6 +954,11 @@ function renderControls() {
     barMic.title = micOn ? '关闭麦克风' : '启用麦克风';
     barMic.setAttribute('aria-label', barMic.title);
   }
+  const micButton = $('mic');
+  if (micButton) {
+    micButton.textContent = micOn ? '停用麦克风' : '启用麦克风';
+    micButton.classList.toggle('is-on', micOn);
+  }
   const badge = $('micStateBadge');
   if (badge) {
     badge.textContent = micOn ? '已连接' : '未连接';
@@ -1076,9 +1091,12 @@ function paintFolderSetting(inputId, hintId, value, fallback) {
     return;
   }
   hint.classList.remove('is-warn');
+  const source = serverInfo.defaults?.source === 'env'
+    ? '（来自 local.cmd / 环境变量 VOTAKE_MUSIC_DIR）'
+    : '（系统默认的音乐位置）';
   hint.textContent = value
     ? `默认文件夹：${defaultDir || '未设置'}`
-    : `当前使用默认文件夹：${defaultDir || '未设置'}`;
+    : `当前使用默认文件夹：${defaultDir || '未设置'}${source}`;
 }
 function renderSettings() {
   syncThemeOptions();
@@ -1339,21 +1357,26 @@ function updatePosition() {
   syncLyrics();
 }
 function loadPeaks() {
-  if (!current) { peaks = []; drawWaveform(); return; }
+  if (!current) { peaks = []; vocalPeaks = []; drawWaveform(); return; }
+  const token = ++peaksToken;
   const song = current;
   const track = stem;
-  api(songPath(song.id) + '/peaks?stem=' + encodeURIComponent(track))
-    .then(result => {
-      if (current?.id === song.id && stem === track) {
-        peaks = Array.isArray(result.peaks) ? result.peaks : [];
-        drawWaveform();
-      }
+  const base = songPath(song.id) + '/peaks?stem=';
+  const jobs = [api(base + encodeURIComponent(track))];
+  // 分离过的歌同时取人声波形：底部进度条显示“伴奏垫底 + 人声在前”，起伏更明显
+  jobs.push(song.has_stems ? api(base + 'vocals').catch(() => null) : Promise.resolve(null));
+  Promise.all(jobs)
+    .then(([main, vocal]) => {
+      if (token !== peaksToken || current?.id !== song.id || stem !== track) return;
+      peaks = Array.isArray(main?.peaks) ? main.peaks : [];
+      vocalPeaks = Array.isArray(vocal?.peaks) ? vocal.peaks : [];
+      drawWaveform();
     })
     .catch(() => {
-      if (current?.id === song.id && stem === track) {
-        peaks = [];
-        drawWaveform();
-      }
+      if (token !== peaksToken || current?.id !== song.id || stem !== track) return;
+      peaks = [];
+      vocalPeaks = [];
+      drawWaveform();
     });
 }
 function drawWaveform() {
@@ -1390,13 +1413,33 @@ function drawWaveform() {
     context.fillRect(0, lineY, width * progress, 1);
     return;
   }
-  const bars = Math.min(Math.floor(width / 3), peaks.length);
-  for (let index = 0; index < bars; index += 1) {
-    const peak = peaks[Math.floor(index * peaks.length / bars)] || 0;
-    const barHeight = 2 + Math.sqrt(peak) * (height - 4);
-    context.fillStyle = index / bars <= progress ? playedColor : restColor;
-    context.fillRect(index * width / bars, (height - barHeight) / 2, 2, barHeight);
+  const sample = (list, index, count) => list[Math.floor(index * list.length / count)] || 0;
+  const barX = (index, count) => index * width / count;
+  if (vocalPeaks.length) {
+    // 下：伴奏（低、偏暗）；上：人声（高、品牌色），已唱过的部分更亮
+    const bars = Math.min(Math.floor(width / 3), Math.max(peaks.length, vocalPeaks.length));
+    context.globalAlpha = 1;
+    for (let index = 0; index < bars; index += 1) {
+      const played = index / bars <= progress;
+      const bed = sample(peaks, index, bars);
+      const bedHeight = 2 + Math.sqrt(bed) * (height - 6) * 0.55;
+      context.fillStyle = played ? 'rgba(255, 255, 255, .30)' : 'rgba(255, 255, 255, .15)';
+      context.fillRect(barX(index, bars), (height - bedHeight) / 2, 2, bedHeight);
+      const peak = sample(vocalPeaks, index, bars);
+      const barHeight = 2 + Math.sqrt(peak) * (height - 6);
+      context.fillStyle = played ? playedColor : 'rgba(255, 77, 109, .34)';
+      context.fillRect(barX(index, bars), (height - barHeight) / 2, 2, barHeight);
+    }
+  } else {
+    const bars = Math.min(Math.floor(width / 3), peaks.length);
+    for (let index = 0; index < bars; index += 1) {
+      const peak = sample(peaks, index, bars);
+      const barHeight = 2 + Math.sqrt(peak) * (height - 4);
+      context.fillStyle = index / bars <= progress ? playedColor : restColor;
+      context.fillRect(barX(index, bars), (height - barHeight) / 2, 2, barHeight);
+    }
   }
+  context.globalAlpha = 1;
   context.fillStyle = playedColor;
   context.fillRect(progress * width - 1, 2, 2, height - 4);
 }
@@ -2115,6 +2158,45 @@ function setImporting(busy, done = 0, total = 0) {
     button.innerHTML = iconSpan('upload') + label;
   }
 }
+function uploadSong(file, options = {}) {
+  const form = new FormData();
+  form.append('file', file);
+  if (options.mode) form.append('mode', options.mode);
+  if (options.target) form.append('target', options.target);
+  return api('/api/songs', { method: 'POST', body: form });
+}
+
+/** 同名歌曲的导入策略：问清楚再决定替换 / 另存，避免曲库里堆一串重复条目。 */
+async function resolveImportConflict(file, error) {
+  const conflict = error.detail?.conflict;
+  const existing = error.detail?.existing || {};
+  const label = existing.artist ? `${existing.title} · ${existing.artist}` : existing.title;
+  if (conflict === 'video') {
+    const answer = await chooseAction(
+      '这首歌已经有 MV 了',
+      `${label} 已经有一个 MV。替换后旧视频会被移除，音频、歌词和作品都不受影响。`,
+      [
+        { value: 'replace', label: '替换 MV', primary: true },
+        { value: 'cancel', label: '跳过' },
+      ]
+    );
+    if (answer !== 'replace') return null;
+    return uploadSong(file, { mode: 'replace', target: existing.id });
+  }
+  const answer = await chooseAction(
+    '曲库里已经有这首歌',
+    `${label} 已经在曲库里了。替换音频会按新文件重新做伴奏分离，歌词和 MV 保留；也可以另存一份，用来对比不同版本。`,
+    [
+      { value: 'replace', label: '替换音频', primary: true },
+      { value: 'keep', label: '另存一份' },
+      { value: 'cancel', label: '跳过' },
+    ]
+  );
+  if (answer === 'cancel') return null;
+  if (answer === 'keep') return uploadSong(file, { mode: 'keep' });
+  return uploadSong(file, { mode: 'replace', target: existing.id });
+}
+
 async function importFiles(files) {
   if (importing || !files.length) return;
   importing = true;
@@ -2126,10 +2208,15 @@ async function importFiles(files) {
     for (let index = 0; index < files.length; index += 1) {
       const file = files[index];
       setImporting(true, index + 1, files.length);
-      const form = new FormData();
-      form.append('file', file);
       try {
-        const result = await api('/api/songs', { method: 'POST', body: form });
+        let result;
+        try {
+          result = await uploadSong(file);
+        } catch (error) {
+          if (error.status !== 409 || !error.detail?.conflict) throw error;
+          result = await resolveImportConflict(file, error);
+          if (!result) continue;
+        }
         added.push(result);
         if (result.job) {
           jobs.set(result.id, { pct: 0, msg: '排队中' });
@@ -2874,7 +2961,6 @@ function drawCompareLane(canvas, peaks, color) {
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
-  const context = canvas.getContext('2d');
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   context.clearRect(0, 0, width, height);
   context.globalAlpha = .28;
@@ -3074,16 +3160,65 @@ function download(url) {
 /* ==========================================================================
    18. 对话框 / 确认
    ========================================================================== */
-function confirmAction(title, text) {
+function chooseAction(title, text, choices) {
   const dialog = $('confirmDialog');
+  const footer = $('confirmActions');
   $('confirmTitle').textContent = title;
   $('confirmText').textContent = text;
+  footer.innerHTML = '';
+  choices.forEach((choice, index) => {
+    const button = document.createElement('button');
+    button.className = `btn${choice.danger ? ' btn-danger' : choice.primary ? ' btn-primary' : ''}`;
+    button.value = choice.value;
+    button.textContent = choice.label;
+    if (index === 0) button.setAttribute('autofocus', '');
+    footer.appendChild(button);
+  });
   dialog.returnValue = 'cancel';
   dialog.showModal();
   return new Promise(resolve => {
-    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), { once: true });
+    dialog.addEventListener('close', () => resolve(dialog.returnValue), { once: true });
   });
 }
+
+async function confirmAction(title, text, confirmLabel = '确认') {
+  const answer = await chooseAction(title, text, [
+    { value: 'cancel', label: '取消' },
+    { value: 'confirm', label: confirmLabel, danger: true },
+  ]);
+  return answer === 'confirm';
+}
+
+/* ==========================================================================
+   18.5 桌面版无边框窗口
+   ========================================================================== */
+function initDesktopFrame() {
+  const bridge = window.pywebview && window.pywebview.api;
+  if (!bridge || typeof bridge.window_minimize !== 'function') return;
+  document.body.classList.add('has-frame');
+  const frame = $('appFrame');
+  const drag = () => { try { bridge.window_drag(); } catch (error) { /* 忽略拖动失败 */ } };
+  frame.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || event.target.closest('button')) return;
+    drag();
+  });
+  frame.addEventListener('dblclick', event => {
+    if (event.target.closest('button')) return;
+    bridge.window_toggle_maximize();
+  });
+  $('winMin').addEventListener('click', () => bridge.window_minimize());
+  $('winMax').addEventListener('click', () => bridge.window_toggle_maximize());
+  $('winClose').addEventListener('click', () => bridge.window_close());
+  document.querySelectorAll('[data-resize]').forEach(handle => {
+    handle.addEventListener('pointerdown', event => {
+      event.preventDefault();
+      bridge.window_resize(handle.dataset.resize);
+    });
+  });
+}
+
+window.addEventListener('pywebviewready', initDesktopFrame);
+if (window.pywebview && window.pywebview.api) initDesktopFrame();
 
 /* ==========================================================================
    19. 事件绑定

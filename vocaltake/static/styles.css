@@ -157,6 +157,60 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { height: 100%; }
+/* ---------- 无边框窗口的顶栏（仅打包版显示） ---------- */
+.app-frame { display: none; }
+body.has-frame {
+  display: flex;
+  flex-direction: column;
+}
+body.has-frame .app-frame {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 0 0 36px;
+  height: 36px;
+  padding: 0 6px 0 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  user-select: none;
+  -webkit-user-select: none;
+}
+body.has-frame .app {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+.app-frame-mark { display: inline-flex; color: var(--primary); }
+.app-frame-mark svg { width: 16px; height: 16px; }
+.app-frame-title { font-size: 12.5px; font-weight: 600; letter-spacing: .01em; color: var(--text-2); }
+.app-frame-drag { flex: 1 1 auto; height: 100%; }
+.app-frame-actions { display: flex; align-items: center; gap: 2px; }
+.app-frame-actions button {
+  width: 40px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background .16s ease, color .16s ease;
+}
+.app-frame-actions button svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.app-frame-actions button:hover { background: var(--surface-2); color: var(--text); }
+.app-frame-actions button.is-close:hover { background: #d9364b; color: #fff; }
+.win-resize { display: none; }
+body.has-frame .win-resize { display: block; position: fixed; z-index: 120; }
+body.has-frame .win-resize[data-resize="n"] { top: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+body.has-frame .win-resize[data-resize="s"] { bottom: 0; left: 8px; right: 8px; height: 5px; cursor: ns-resize; }
+body.has-frame .win-resize[data-resize="w"] { left: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+body.has-frame .win-resize[data-resize="e"] { right: 0; top: 8px; bottom: 8px; width: 5px; cursor: ew-resize; }
+body.has-frame .win-resize[data-resize="nw"] { top: 0; left: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+body.has-frame .win-resize[data-resize="ne"] { top: 0; right: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+body.has-frame .win-resize[data-resize="sw"] { bottom: 0; left: 0; width: 10px; height: 10px; cursor: nesw-resize; }
+body.has-frame .win-resize[data-resize="se"] { bottom: 0; right: 0; width: 10px; height: 10px; cursor: nwse-resize; }
+
 body {
   margin: 0;
   background: var(--bg);
@@ -649,6 +703,7 @@ kbd {
   box-shadow: var(--shadow-sm);
 }
 .seg.wide { width: 100%; }
+#lyricSizeSeg button { flex: 0 0 auto; min-width: 46px; padding: 0 9px; }
 
 /* 步进器 */
 .stepper {
@@ -2147,18 +2202,18 @@ kbd {
 .lyric-translation,
 .lyric-kana {
   display: block;
-  margin-top: 5px;
+  margin-top: 6px;
   color: var(--text-3);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 500;
-  line-height: 1.5;
+  line-height: 1.55;
   letter-spacing: 0;
   text-align: center;
-  opacity: .8;
+  opacity: .86;
 }
-.lyric-kana { color: var(--text-4); font-size: 12px; }
-.lyric-line.current .lyric-translation { color: var(--text-2); font-size: 15px; opacity: 1; }
-.lyric-line.current .lyric-kana { color: var(--text-3); font-size: 14px; opacity: 1; }
+.lyric-kana { color: var(--text-4); font-size: 13.5px; letter-spacing: .01em; }
+.lyric-line.current .lyric-translation { color: var(--text-2); font-size: 17.5px; opacity: 1; }
+.lyric-line.current .lyric-kana { color: var(--text-3); font-size: 16px; opacity: 1; }
 .lyrics-empty {
   position: absolute;
   inset: 0;
@@ -2247,6 +2302,12 @@ kbd {
 .console-hint { font-size: 11px; line-height: 1.55; color: var(--text-3); }
 .console-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
 .console-actions.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.console-actions.mic { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.console-actions.mic .btn { height: 34px; }
+.console-actions.mic .btn.is-on { background: var(--surface-2); border-color: var(--line-strong); color: var(--text-2); }
+.console-actions.mic .btn:not(.is-on) { background: var(--primary-soft); border-color: var(--primary-soft-2, rgba(255, 77, 109, .38)); color: var(--primary); font-weight: 600; }
+.console-actions.mic .ds-select,
+.console-actions.mic .select-wrap { width: 100%; }
 .console-actions .btn { width: 100%; padding: 0 6px; }
 .console-actions select { width: 100%; }
 .console-actions > .ds-select,
