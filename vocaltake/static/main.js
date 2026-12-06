@@ -3266,7 +3266,80 @@ function paintNudge() {
     parts.push(`录音起点 ${fmt(Number(take.offset) || 0)}`);
     hint.textContent = parts.join(' · ');
   }
+  syncOffsetUI();
   updateMixTakePlayhead();
+}
+/* 双轨对比面板里的对齐控件和「混音导出」面板共用同一份数据，
+   所以两个面板的显示都从这里刷新，改哪边都一样。 */
+function syncOffsetUI() {
+  if (!take) return;
+  const value = takeDelay(take);
+  const input = $('compareOffsetInput');
+  if (input && document.activeElement !== input) input.value = value.toFixed(3);
+  const meta = $('compareOffsetMeta');
+  if (meta) {
+    const nudge = Number(take.nudge) || 0;
+    const latency = Math.round((Number(take.latency) || 0) * 1000);
+    meta.textContent = nudge
+      ? `补偿 ${latency} ms · 微调 ${nudge > 0 ? '+' : ''}${nudge} ms`
+      : `补偿 ${latency} ms`;
+  }
+}
+function commitStartOffset(typed) {
+  return guard((async () => {
+    if (!take) return;
+    if (!Number.isFinite(typed) || Math.abs(typed) > 86400) {
+      paintNudge();
+      toast('请输入有效的人声起点', 'error');
+      return;
+    }
+    const offset = clamp(typed + takeLatency(take), 0, 86400);
+    if (Math.abs(offset - (Number(take.offset) || 0)) < .0005) {
+      paintNudge();
+      return;
+    }
+    const saved = await api(takePath(take.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offset }),
+    });
+    Object.assign(take, saved || { offset });
+    const entry = allTakes().find(item => item.id === take.id);
+    if (entry) entry.offset = take.offset;
+    paintNudge();
+    mixLiveTime = clamp(takeDelay(take), 0, mixLiveDuration || 0);
+    try { mixInstAudio.currentTime = mixLiveTime; } catch (error) { /* 元数据未就绪 */ }
+    updateMixPreviewTime(mixLiveTime);
+    syncMixTake(mixLiveTime);
+    refreshCompareAlignment();
+    $('mixStatus').textContent = '起点已保存，导出会按新的起点生成';
+  })());
+}
+/* 起点/微调改完，双轨对比的参考切片和正在播放的两条轨道都要跟着挪 */
+function refreshCompareAlignment() {
+  if (!take) return;
+  compareOffset = Math.max(0, takeDelay(take));
+  drawCompare();
+  if (!compareTakeAudio.paused) seekCompare(compareTime);
+}
+function shiftNudge(delta) {
+  return guard((async () => {
+    if (!take) return;
+    const next = clamp((Number(take.nudge) || 0) + delta, -2000, 2000);
+    if (next === (Number(take.nudge) || 0)) return;
+    const saved = await api(takePath(take.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nudge: next }),
+    });
+    Object.assign(take, saved || { nudge: next });
+    const entry = allTakes().find(item => item.id === take.id);
+    if (entry) entry.nudge = take.nudge;
+    paintNudge();
+    syncMixTake(mixInstAudio.currentTime || mixLiveTime);
+    refreshCompareAlignment();
+    $('mixStatus').textContent = '对齐已更新，导出会按新的对齐生成';
+  })());
 }
 function openMix(id, initialTab = 'compare') {
   const entry = allTakes().find(item => item.id === id);
@@ -3605,7 +3678,7 @@ async function prepareCompare(entry) {
   compareTakeAudio.load();
   compareRefUrl = audioUrl(entry.song, compareRefStem, entry.key || 0);
   compareTakeUrl = takePath(entry.id) + '/vocal';
-  $('compareOffset').textContent = fmt(compareOffset);
+  syncOffsetUI();
   $('compareTotal').textContent = fmtTenths(compareDuration);
   $('compareNow').textContent = fmtTenths(0);
   $('compareRefName').textContent = entry.song.has_stems ? '原唱人声' : '原曲参考';
@@ -4241,56 +4314,19 @@ function bindStaticEvents() {
     $('mixStatus').textContent = '人声起点已更新';
     updateMixTakePlayhead();
   };
-  // 手输起点后要真的写回 take.offset，否则一按微调就被旧值覆盖回去
-  $('delay').onchange = () => guard((async () => {
-    if (!take) return;
-    const typed = Number($('delay').value);
-    if (!Number.isFinite(typed) || Math.abs(typed) > 86400) {
-      paintNudge();
-      toast('请输入有效的人声起点', 'error');
-      return;
-    }
-    const offset = clamp(typed + takeLatency(take), 0, 86400);
-    if (Math.abs(offset - (Number(take.offset) || 0)) < .0005) {
-      paintNudge();
-      return;
-    }
-    const saved = await api(takePath(take.id), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ offset }),
-    });
-    Object.assign(take, saved || { offset });
-    paintNudge();
-    mixLiveTime = clamp(takeDelay(take), 0, mixLiveDuration || 0);
-    try { mixInstAudio.currentTime = mixLiveTime; } catch (error) { /* 元数据未就绪 */ }
-    updateMixPreviewTime(mixLiveTime);
-    syncMixTake(mixLiveTime);
-    compareOffset = Math.max(0, takeDelay(take));
-    $('compareOffset').textContent = fmt(compareOffset);
-    drawCompare();
-    $('mixStatus').textContent = '起点已保存，导出会按新的起点生成';
-    const entry = allTakes().find(item => item.id === take.id);
-    if (entry) entry.offset = take.offset;
-  })());
-  const shiftNudge = (delta) => guard((async () => {
-    if (!take) return;
-    const next = clamp((Number(take.nudge) || 0) + delta, -2000, 2000);
-    if (next === (Number(take.nudge) || 0)) return;
-    const saved = await api(takePath(take.id), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ nudge: next }),
-    });
-    Object.assign(take, saved || { nudge: next });
-    paintNudge();
-    syncMixTake(mixInstAudio.currentTime || mixLiveTime);
-    $('mixStatus').textContent = '对齐已更新，导出会按新的对齐生成';
-  })());
-  $('nudgeBack').onclick = () => shiftNudge(20);
-  $('nudgeFwd').onclick = () => shiftNudge(-20);
-  $('nudgeBack').ondblclick = () => shiftNudge(100);
-  $('nudgeFwd').ondblclick = () => shiftNudge(-100);
+  // 两个面板都改同一份数据：这里只负责把输入接到 commitStartOffset / shiftNudge
+  $('delay').onchange = () => commitStartOffset(Number($('delay').value));
+  const compareInput = $('compareOffsetInput');
+  if (compareInput) {
+    compareInput.onchange = () => commitStartOffset(Number(compareInput.value));
+    compareInput.onkeydown = event => { if (event.key === 'Enter') compareInput.blur(); };
+  }
+  [['nudgeBack', 20], ['nudgeFwd', -20], ['compareNudgeBack', 20], ['compareNudgeFwd', -20]].forEach(([id, step]) => {
+    const button = $(id);
+    if (!button) return;
+    button.onclick = () => shiftNudge(step);
+    button.ondblclick = () => shiftNudge(step * 5);
+  });
   $('mixMaster').oninput = event => setVolume(Number(event.target.value));
   $('mixMaster').onchange = event => persist({ volume: Number(event.target.value) });
   $('mixWav').onclick = () => guard(Promise.resolve().then(() => download(mixUrl('wav', true))));

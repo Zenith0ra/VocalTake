@@ -18,9 +18,9 @@
       } catch (error) { /* 隐私模式下忽略 */ }
     })();
   </script>
-  <link rel="icon" type="image/png" href="icon.png?v=85">
-  <link rel="stylesheet" href="styles.css?v=85">
-  <script type="module" src="main.js?v=85"></script>
+  <link rel="icon" type="image/png" href="icon.png?v=86">
+  <link rel="stylesheet" href="styles.css?v=86">
+  <script type="module" src="main.js?v=86"></script>
 </head>
 <body>
   <header class="app-frame" id="appFrame" aria-hidden="true">
@@ -723,7 +723,13 @@
         </div>
 
         <div class="compare-context">
-          <span>录音起点 <b id="compareOffset">0:00</b></span>
+          <div class="compare-offset" role="group" aria-label="人声对齐">
+            <span class="compare-offset-label">干声起点</span>
+            <button class="icon-btn" id="compareNudgeBack" type="button" title="干声提前 20ms（双击 100ms）" aria-label="干声提前 20 毫秒"><span data-icon="chevronLeft"></span></button>
+            <input class="compare-offset-input" id="compareOffsetInput" type="number" step="0.01" min="0" max="86400" inputmode="decimal" aria-label="录音起点（秒）" title="录音起点（秒），可以直接输入">
+            <button class="icon-btn" id="compareNudgeFwd" type="button" title="干声推后 20ms（双击 100ms）" aria-label="干声推后 20 毫秒"><span data-icon="chevronRight"></span></button>
+            <span class="compare-offset-meta" id="compareOffsetMeta"></span>
+          </div>
           <span id="compareRefName">原唱人声</span>
         </div>
 

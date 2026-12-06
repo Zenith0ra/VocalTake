@@ -3077,7 +3077,30 @@ kbd {
 }
 .compare-speed button:hover { color: var(--text); }
 .compare-speed button.active { background: var(--surface-1); color: var(--text); }
-.compare-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text-4); font-size: 11px; }
+.compare-context { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--text-4); font-size: 11px; flex-wrap: wrap; }
+.compare-offset { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.compare-offset-label { color: var(--text-4); font-size: 11px; }
+.compare-offset .icon-btn { width: 26px; height: 26px; border-radius: 8px; }
+.compare-offset .icon-btn span { width: 13px; height: 13px; }
+.compare-offset-input {
+  width: 82px;
+  appearance: textfield;
+  -moz-appearance: textfield;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-num);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.compare-offset-input::-webkit-outer-spin-button,
+.compare-offset-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.compare-offset-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.compare-offset-meta { color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .compare-context b { color: var(--text-2); font-family: var(--font-num); font-weight: 600; font-variant-numeric: tabular-nums; }
 .compare-timeline {
   position: relative;
