@@ -173,6 +173,7 @@ let compareToken = 0;
 let compareDuration = 0;
 let compareTime = 0;
 let compareOffset = 0;
+let compareLead = 0;
 let compareRate = 1;
 let compareReady = false;
 let compareLoading = false;
@@ -3287,13 +3288,24 @@ function syncOffsetUI() {
   const meta = $('compareOffsetMeta');
   if (meta) {
     const latency = Math.round((Number(take.latency) || 0) * 1000);
-    meta.textContent = `干声 ${fmt(takeDelay(take))} · 补偿 ${latency} ms`;
+    const delay = takeDelay(take);
+    const shift = delay < 0
+      ? `干声提前 ${Math.abs(delay).toFixed(2)} 秒`
+      : delay > 0.0001
+        ? `干声在歌曲 ${delay.toFixed(2)} 秒处开始`
+        : '干声与歌曲同时开始';
+    meta.textContent = `${shift} · 补偿 ${latency} ms`;
   }
 }
 /* 起点/微调改完，双轨对比的参考切片和正在播放的两条轨道都要跟着挪 */
 function refreshCompareAlignment() {
   if (!take) return;
-  compareOffset = Math.max(0, takeDelay(take));
+  const delay = takeDelay(take);
+  const total = Number(take.duration) || 0;
+  compareOffset = Math.max(0, delay);
+  compareLead = Math.max(0, -delay);
+  compareDuration = Math.max(.5, total - compareLead);
+  compareTime = Math.min(compareTime, compareDuration);
   drawCompare();
   if (!compareTakeAudio.paused) seekCompare(compareTime);
   syncMixTake(mixInstAudio.currentTime || mixLiveTime);
@@ -3587,7 +3599,14 @@ function drawCompare() {
     refPeaks = refPeaks.slice(Math.floor(start), Math.max(Math.floor(start) + 1, Math.ceil(end)));
   }
   drawCompareLane($('compareRefCanvas'), refPeaks, refColor);
-  drawCompareLane($('compareTakeCanvas'), comparePeaks.take || [], takeColor);
+  let takePeaks = comparePeaks.take || [];
+  if (compareReady && takePeaks.length && compareDuration > 0 && compareLead > 0) {
+    const total = Number(take?.duration) || compareDuration + compareLead;
+    const from = clamp(compareLead / Math.max(.01, total), 0, 1) * takePeaks.length;
+    const length = clamp(compareDuration / Math.max(.01, total), 0, 1) * takePeaks.length;
+    takePeaks = takePeaks.slice(Math.floor(from), Math.floor(from + length));
+  }
+  drawCompareLane($('compareTakeCanvas'), takePeaks, takeColor);
   const labels = [0, .25, .5, .75, 1].map(ratio => `<span>${fmtTenths(compareDuration * ratio)}</span>`).join('');
   $('compareRuler').innerHTML = labels;
 }
@@ -3603,7 +3622,7 @@ function seekCompare(seconds) {
   const position = clamp(Number(seconds) || 0, 0, compareDuration || 0);
   compareTime = position;
   try {
-    compareTakeAudio.currentTime = position;
+    compareTakeAudio.currentTime = compareLead + position;
     compareRefAudio.currentTime = compareOffset + position;
   } catch (error) { /* 元数据尚未加载 */ }
   updateCompareTime(position);
@@ -3619,7 +3638,7 @@ async function playCompare() {
   compareRefAudio.playbackRate = compareRate;
   applyCompareGains();
   try {
-    compareTakeAudio.currentTime = compareTime;
+    compareTakeAudio.currentTime = compareLead + compareTime;
     compareRefAudio.currentTime = compareOffset + compareTime;
   } catch (error) { /* 等 metadata 再对齐 */ }
   try {
@@ -3644,8 +3663,10 @@ async function prepareCompare(entry) {
   compareReady = false;
   compareTime = 0;
   compareRate = 1;
-  compareOffset = Math.max(0, takeDelay(entry));
-  compareDuration = Number(entry.duration) || 0;
+  const startDelay = takeDelay(entry);
+  compareOffset = Math.max(0, startDelay);
+  compareLead = Math.max(0, -startDelay);
+  compareDuration = Math.max(.5, (Number(entry.duration) || 0) - compareLead);
   compareMutes = { ref: false, take: false };
   compareSolos = { ref: false, take: false };
   compareRefStem = entry.song.has_stems ? 'vocals' : 'original';
@@ -3684,7 +3705,7 @@ async function prepareCompare(entry) {
     compareLoading = false;
     compareReady = true;
     const songLength = Number(entry.song.duration) || 0;
-    const beyond = songLength > 0 && compareOffset >= songLength - .5;
+    const beyond = songLength > 0 && compareOffset + compareDuration >= songLength - .5;
     $('compareHint').textContent = beyond
       ? '这条录音的起点在歌曲结束之后，没有可对比的原唱片段；干声可以直接在「混音导出」里导出。'
       : entry.song.has_stems
@@ -4697,7 +4718,7 @@ function bindStaticEvents() {
   compareTakeAudio.addEventListener('pause', () => updateCompareUI());
   compareTakeAudio.addEventListener('timeupdate', () => {
     if (!take) return;
-    const position = compareTakeAudio.currentTime;
+    const position = Math.max(0, compareTakeAudio.currentTime - compareLead);
     updateCompareTime(position);
     if (!compareRefAudio.paused && Math.abs(compareRefAudio.currentTime - (compareOffset + position)) > .07) {
       try { compareRefAudio.currentTime = compareOffset + position; } catch (error) { /* 等待元数据 */ }
@@ -4706,7 +4727,7 @@ function bindStaticEvents() {
   compareTakeAudio.addEventListener('loadedmetadata', () => {
     if (!take) return;
     if (Number.isFinite(compareTakeAudio.duration) && compareTakeAudio.duration > 0) {
-      compareDuration = compareTakeAudio.duration;
+      compareDuration = Math.max(.5, compareTakeAudio.duration - compareLead);
       $('compareTotal').textContent = fmtTenths(compareDuration);
       updateCompareTime(Math.min(compareTime, compareDuration));
       drawCompare();
@@ -4725,7 +4746,7 @@ function bindStaticEvents() {
   });
   compareRefAudio.addEventListener('loadedmetadata', () => {
     if (!take) return;
-    try { compareRefAudio.currentTime = compareOffset + compareTakeAudio.currentTime; } catch (error) { /* 等待 */ }
+    try { compareRefAudio.currentTime = compareOffset + Math.max(0, compareTakeAudio.currentTime - compareLead); } catch (error) { /* 等待 */ }
   });
   compareRefAudio.addEventListener('error', () => {
     if (!take) return;
