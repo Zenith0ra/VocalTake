@@ -562,6 +562,7 @@ function applyPage() {
   else if (page === 'takes') renderTakes();
   else if (page === 'settings') renderSettings();
   renderPlayer();
+  positionRecordBar();
 }
 
 /* ==========================================================================
@@ -2301,6 +2302,18 @@ function syncVideo(force = false) {
 /* ==========================================================================
    12. 录音（模块回调）
    ========================================================================== */
+/* 录音条浮在播放栏上方；演唱间底部还有一条歌词时间轴，别让它们叠在一起。 */
+function positionRecordBar() {
+  const bar = $('recordBar');
+  if (!bar) return;
+  const lane = $('lyricLaneWrap');
+  let lift = 0;
+  if (page === 'stage' && lane && !lane.hidden) {
+    const box = lane.getBoundingClientRect();
+    if (box.height > 0) lift = box.height + 12;
+  }
+  document.documentElement.style.setProperty('--record-lift', `${Math.round(lift)}px`);
+}
 const recording = createRecorder({
   $, audio, api, songPath, fmt, toast,
   current: () => current,
@@ -2309,6 +2322,7 @@ const recording = createRecorder({
   beforeStart: () => { pauseMixPreview(); mixAudio.pause(); if (ab.a !== null) audio.currentTime = ab.a; },
   onState: () => {
     $('app').classList.toggle('is-recording', recording.active());
+    positionRecordBar();
     renderControls();
     renderPlayer();
     notifyPywebview(recording.active());
@@ -3241,12 +3255,16 @@ function takeDelay(entry) {
 }
 function paintNudge() {
   if (!take) return;
-  $('nudgeValue').textContent = `${Number(take.nudge) || 0} ms`;
+  const nudge = Number(take.nudge) || 0;
+  $('nudgeValue').textContent = `${nudge} ms`;
   $('delay').value = takeDelay(take).toFixed(3);
   const hint = $('mixLatencyHint');
   if (hint) {
-    const latency = Math.round(takeLatency(take) * 1000);
-    hint.textContent = latency > 0 ? `已按 ${latency} ms 延迟自动对齐` : '未做延迟补偿';
+    const latency = Math.round((Number(take.latency) || 0) * 1000);
+    const parts = [`补偿 ${latency} ms`];
+    if (nudge) parts.push(`微调 ${nudge > 0 ? '+' : ''}${nudge} ms`);
+    parts.push(`录音起点 ${fmt(Number(take.offset) || 0)}`);
+    hint.textContent = parts.join(' · ');
   }
   updateMixTakePlayhead();
 }
@@ -3481,6 +3499,8 @@ function drawCompareLane(canvas, peaks, color) {
   const dpr = window.devicePixelRatio || 1;
   canvas.width = Math.round(width * dpr);
   canvas.height = Math.round(height * dpr);
+  const context = canvas.getContext('2d');
+  if (!context) return;
   context.setTransform(dpr, 0, 0, dpr, 0, 0);
   context.clearRect(0, 0, width, height);
   context.globalAlpha = .28;
@@ -3611,9 +3631,13 @@ async function prepareCompare(entry) {
     comparePeaks = { ref: refData.peaks || [], take: takeData.peaks || [] };
     compareLoading = false;
     compareReady = true;
-    $('compareHint').textContent = entry.song.has_stems
-      ? '两轨共用一条时间线。左右对齐看快慢；M 静音、S 独听，方便比较音高与语气。'
-      : '这首歌未分离人声，原曲参考轨包含伴奏；M 静音、S 独听仍可对比你的干声。';
+    const songLength = Number(entry.song.duration) || 0;
+    const beyond = songLength > 0 && compareOffset >= songLength - .5;
+    $('compareHint').textContent = beyond
+      ? '这条录音的起点在歌曲结束之后，没有可对比的原唱片段；干声可以直接在「混音导出」里导出。'
+      : entry.song.has_stems
+        ? '两轨共用一条时间线。左右对齐看快慢；M 静音、S 独听，方便比较音高与语气。'
+        : '这首歌未分离人声，原曲参考轨包含伴奏；M 静音、S 独听仍可对比你的干声。';
     updateCompareUI();
     drawCompare();
     drawMixTakeWave();
@@ -4217,6 +4241,38 @@ function bindStaticEvents() {
     $('mixStatus').textContent = '人声起点已更新';
     updateMixTakePlayhead();
   };
+  // 手输起点后要真的写回 take.offset，否则一按微调就被旧值覆盖回去
+  $('delay').onchange = () => guard((async () => {
+    if (!take) return;
+    const typed = Number($('delay').value);
+    if (!Number.isFinite(typed) || Math.abs(typed) > 86400) {
+      paintNudge();
+      toast('请输入有效的人声起点', 'error');
+      return;
+    }
+    const offset = clamp(typed + takeLatency(take), 0, 86400);
+    if (Math.abs(offset - (Number(take.offset) || 0)) < .0005) {
+      paintNudge();
+      return;
+    }
+    const saved = await api(takePath(take.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ offset }),
+    });
+    Object.assign(take, saved || { offset });
+    paintNudge();
+    mixLiveTime = clamp(takeDelay(take), 0, mixLiveDuration || 0);
+    try { mixInstAudio.currentTime = mixLiveTime; } catch (error) { /* 元数据未就绪 */ }
+    updateMixPreviewTime(mixLiveTime);
+    syncMixTake(mixLiveTime);
+    compareOffset = Math.max(0, takeDelay(take));
+    $('compareOffset').textContent = fmt(compareOffset);
+    drawCompare();
+    $('mixStatus').textContent = '起点已保存，导出会按新的起点生成';
+    const entry = allTakes().find(item => item.id === take.id);
+    if (entry) entry.offset = take.offset;
+  })());
   const shiftNudge = (delta) => guard((async () => {
     if (!take) return;
     const next = clamp((Number(take.nudge) || 0) + delta, -2000, 2000);
@@ -4677,7 +4733,8 @@ function bindStaticEvents() {
   }).observe($('mixTakeCanvas'));
   new ResizeObserver(drawWaveform).observe($('waveform'));
   new ResizeObserver(() => layoutLyrics()).observe($('lyricLines'));
-  new ResizeObserver(() => drawLyricLane()).observe($('lyricLaneWrap'));
+  new ResizeObserver(() => { drawLyricLane(); positionRecordBar(); }).observe($('lyricLaneWrap'));
+  window.addEventListener('resize', positionRecordBar);
 }
 
 /* ==========================================================================

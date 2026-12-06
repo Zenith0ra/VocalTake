@@ -3308,7 +3308,7 @@ kbd {
 .record-bar {
   position: fixed;
   left: 50%;
-  bottom: calc(var(--player-h) + 18px);
+  bottom: calc(var(--player-h) + 18px + var(--record-lift, 0px));
   z-index: 115;
   transform: translateX(-50%);
   display: flex;
@@ -3708,7 +3708,7 @@ body.offline .view { display: none !important; }
   .np-cover { width: 46px; height: 46px; }
   .volume-group { display: none; }
   .toast { bottom: calc(var(--player-h) + 16px); }
-  .record-bar { bottom: calc(var(--player-h) + 14px); }
+  .record-bar { bottom: calc(var(--player-h) + 14px + var(--record-lift, 0px)); }
 }
 @media (max-width: 820px) {
   .stat-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
