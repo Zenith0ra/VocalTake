@@ -18,9 +18,9 @@
       } catch (error) { /* 隐私模式下忽略 */ }
     })();
   </script>
-  <link rel="icon" type="image/png" href="icon.png?v=86">
-  <link rel="stylesheet" href="styles.css?v=86">
-  <script type="module" src="main.js?v=86"></script>
+  <link rel="icon" type="image/png" href="icon.png?v=87">
+  <link rel="stylesheet" href="styles.css?v=87">
+  <script type="module" src="main.js?v=87"></script>
 </head>
 <body>
   <header class="app-frame" id="appFrame" aria-hidden="true">
@@ -723,11 +723,12 @@
         </div>
 
         <div class="compare-context">
-          <div class="compare-offset" role="group" aria-label="人声对齐">
-            <span class="compare-offset-label">干声起点</span>
-            <button class="icon-btn" id="compareNudgeBack" type="button" title="干声提前 20ms（双击 100ms）" aria-label="干声提前 20 毫秒"><span data-icon="chevronLeft"></span></button>
-            <input class="compare-offset-input" id="compareOffsetInput" type="number" step="0.01" min="0" max="86400" inputmode="decimal" aria-label="录音起点（秒）" title="录音起点（秒），可以直接输入">
-            <button class="icon-btn" id="compareNudgeFwd" type="button" title="干声推后 20ms（双击 100ms）" aria-label="干声推后 20 毫秒"><span data-icon="chevronRight"></span></button>
+          <div class="compare-offset" role="group" aria-label="干声对齐">
+            <span class="compare-offset-label">录音起点 <b id="compareStartLabel">0:00</b></span>
+            <button class="icon-btn" id="compareNudgeBack" type="button" title="干声提前 10ms（双击 50ms）" aria-label="干声提前 10 毫秒"><span data-icon="chevronLeft"></span></button>
+            <input class="compare-offset-input" id="compareNudgeInput" type="number" step="1" min="-2000" max="2000" inputmode="numeric" aria-label="对齐微调（毫秒）" title="对齐微调（毫秒），可以直接输入">
+            <span class="compare-offset-unit">ms</span>
+            <button class="icon-btn" id="compareNudgeFwd" type="button" title="干声推后 10ms（双击 50ms）" aria-label="干声推后 10 毫秒"><span data-icon="chevronRight"></span></button>
             <span class="compare-offset-meta" id="compareOffsetMeta"></span>
           </div>
           <span id="compareRefName">原唱人声</span>
@@ -809,16 +810,21 @@
               <span class="slider-label"><span>人声音量</span><output id="vocValue">100%</output></span>
               <input class="range" id="voc" type="range" min="0" max="150" value="100">
             </label>
-            <label class="field">
-              <span class="field-label">人声起点（秒）</span>
-              <input class="input" id="delay" type="number" step="0.02" inputmode="decimal">
-            </label>
+            <div class="field">
+              <span class="field-label">录音起点</span>
+              <div class="start-row">
+                <span class="start-value" id="mixStartValue">0:00</span>
+                <span class="start-note">按下录音键的位置，固定不变</span>
+              </div>
+              <input id="delay" type="hidden" value="0">
+            </div>
             <div class="field">
               <span class="field-label">对齐微调</span>
               <div class="nudge-row">
-                <button class="icon-btn" id="nudgeBack" type="button" title="人声提前 20ms（双击 100ms）" aria-label="人声提前 20 毫秒"><span data-icon="chevronLeft"></span></button>
-                <output class="nudge-value" id="nudgeValue" aria-live="polite">0 ms</output>
-                <button class="icon-btn" id="nudgeFwd" type="button" title="人声推后 20ms（双击 100ms）" aria-label="人声推后 20 毫秒"><span data-icon="chevronRight"></span></button>
+                <button class="icon-btn" id="nudgeBack" type="button" title="干声提前 10ms（双击 50ms）" aria-label="干声提前 10 毫秒"><span data-icon="chevronLeft"></span></button>
+                <input class="nudge-input" id="nudgeInput" type="number" step="1" min="-2000" max="2000" inputmode="numeric" aria-label="对齐微调（毫秒）">
+                <span class="nudge-unit">ms</span>
+                <button class="icon-btn" id="nudgeFwd" type="button" title="干声推后 10ms（双击 50ms）" aria-label="干声推后 10 毫秒"><span data-icon="chevronRight"></span></button>
               </div>
               <small class="field-hint" id="mixLatencyHint">未做延迟补偿</small>
             </div>

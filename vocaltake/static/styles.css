@@ -3197,6 +3197,37 @@ kbd {
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }
+.start-row { display: flex; align-items: baseline; gap: 8px; }
+.start-value {
+  font-family: var(--font-num);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.start-note { color: var(--text-4); font-size: 11px; }
+.nudge-input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-family: var(--font-num);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+.nudge-input::-webkit-outer-spin-button,
+.nudge-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.nudge-input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.nudge-unit { color: var(--text-4); font-size: 11px; }
+.compare-offset-unit { color: var(--text-4); font-size: 11px; }
+.compare-offset b { color: var(--text-2); font-family: var(--font-num); font-weight: 600; font-variant-numeric: tabular-nums; }
 .field-hint { color: var(--text-3); font-size: 11px; line-height: 1.5; }
 .slider-field { display: flex; flex-direction: column; gap: 7px; }
 .slider-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; color: var(--text-2); }

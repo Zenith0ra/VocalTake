@@ -3256,64 +3256,39 @@ function takeDelay(entry) {
 function paintNudge() {
   if (!take) return;
   const nudge = Number(take.nudge) || 0;
-  $('nudgeValue').textContent = `${nudge} ms`;
   $('delay').value = takeDelay(take).toFixed(3);
+  const mixStart = $('mixStartValue');
+  if (mixStart) mixStart.textContent = fmt(Number(take.offset) || 0);
+  const mixInput = $('nudgeInput');
+  if (mixInput && document.activeElement !== mixInput) mixInput.value = String(nudge);
   const hint = $('mixLatencyHint');
   if (hint) {
     const latency = Math.round((Number(take.latency) || 0) * 1000);
     const parts = [`补偿 ${latency} ms`];
     if (nudge) parts.push(`微调 ${nudge > 0 ? '+' : ''}${nudge} ms`);
-    parts.push(`录音起点 ${fmt(Number(take.offset) || 0)}`);
     hint.textContent = parts.join(' · ');
   }
   syncOffsetUI();
   updateMixTakePlayhead();
 }
-/* 双轨对比面板里的对齐控件和「混音导出」面板共用同一份数据，
-   所以两个面板的显示都从这里刷新，改哪边都一样。 */
+/* 对比面板和导出面板共用同一份数据：起点固定（录音时写入），只有微调能改。 */
 function syncOffsetUI() {
   if (!take) return;
-  const value = takeDelay(take);
-  const input = $('compareOffsetInput');
-  if (input && document.activeElement !== input) input.value = value.toFixed(3);
+  const start = fmt(Number(take.offset) || 0);
+  const compareStart = $('compareStartLabel');
+  if (compareStart) compareStart.textContent = start;
+  const mixStart = $('mixStartValue');
+  if (mixStart) mixStart.textContent = start;
+  const nudge = Number(take.nudge) || 0;
+  [['nudgeInput', 'nudgeFwd', 'nudgeBack'], ['compareNudgeInput', 'compareNudgeFwd', 'compareNudgeBack']].forEach(([inputId]) => {
+    const input = $(inputId);
+    if (input && document.activeElement !== input) input.value = String(nudge);
+  });
   const meta = $('compareOffsetMeta');
   if (meta) {
-    const nudge = Number(take.nudge) || 0;
     const latency = Math.round((Number(take.latency) || 0) * 1000);
-    meta.textContent = nudge
-      ? `补偿 ${latency} ms · 微调 ${nudge > 0 ? '+' : ''}${nudge} ms`
-      : `补偿 ${latency} ms`;
+    meta.textContent = `干声 ${fmt(takeDelay(take))} · 补偿 ${latency} ms`;
   }
-}
-function commitStartOffset(typed) {
-  return guard((async () => {
-    if (!take) return;
-    if (!Number.isFinite(typed) || Math.abs(typed) > 86400) {
-      paintNudge();
-      toast('请输入有效的人声起点', 'error');
-      return;
-    }
-    const offset = clamp(typed + takeLatency(take), 0, 86400);
-    if (Math.abs(offset - (Number(take.offset) || 0)) < .0005) {
-      paintNudge();
-      return;
-    }
-    const saved = await api(takePath(take.id), {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ offset }),
-    });
-    Object.assign(take, saved || { offset });
-    const entry = allTakes().find(item => item.id === take.id);
-    if (entry) entry.offset = take.offset;
-    paintNudge();
-    mixLiveTime = clamp(takeDelay(take), 0, mixLiveDuration || 0);
-    try { mixInstAudio.currentTime = mixLiveTime; } catch (error) { /* 元数据未就绪 */ }
-    updateMixPreviewTime(mixLiveTime);
-    syncMixTake(mixLiveTime);
-    refreshCompareAlignment();
-    $('mixStatus').textContent = '起点已保存，导出会按新的起点生成';
-  })());
 }
 /* 起点/微调改完，双轨对比的参考切片和正在播放的两条轨道都要跟着挪 */
 function refreshCompareAlignment() {
@@ -3321,12 +3296,13 @@ function refreshCompareAlignment() {
   compareOffset = Math.max(0, takeDelay(take));
   drawCompare();
   if (!compareTakeAudio.paused) seekCompare(compareTime);
+  syncMixTake(mixInstAudio.currentTime || mixLiveTime);
 }
-function shiftNudge(delta) {
+function applyNudge(value) {
   return guard((async () => {
     if (!take) return;
-    const next = clamp((Number(take.nudge) || 0) + delta, -2000, 2000);
-    if (next === (Number(take.nudge) || 0)) return;
+    const next = clamp(Math.round(Number(value) || 0), -2000, 2000);
+    if (next === (Number(take.nudge) || 0)) { paintNudge(); return; }
     const saved = await api(takePath(take.id), {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -3336,10 +3312,12 @@ function shiftNudge(delta) {
     const entry = allTakes().find(item => item.id === take.id);
     if (entry) entry.nudge = take.nudge;
     paintNudge();
-    syncMixTake(mixInstAudio.currentTime || mixLiveTime);
     refreshCompareAlignment();
     $('mixStatus').textContent = '对齐已更新，导出会按新的对齐生成';
   })());
+}
+function shiftNudge(delta) {
+  return applyNudge((Number(take?.nudge) || 0) + delta);
 }
 function openMix(id, initialTab = 'compare') {
   const entry = allTakes().find(item => item.id === id);
@@ -3387,7 +3365,8 @@ function prepareMixPreview(entry) {
   mixInstUrl = audioUrl(song, stemName, entry.key || 0);
   mixTakeUrl = takePath(entry.id) + '/vocal';
   mixLiveDuration = Number(song.duration) || (Number(entry.offset) + Number(entry.duration)) || 0;
-  mixLiveTime = clamp(Number(entry.offset) || 0, 0, mixLiveDuration);
+  // 从「干声第 0 秒落在歌里的位置」开始，和双轨对比的起点完全一致
+  mixLiveTime = clamp(takeDelay(entry), 0, mixLiveDuration);
   mixLivePlaying = false;
   mixInstAudio.pause();
   mixTakeAudio.pause();
@@ -4308,20 +4287,14 @@ function bindStaticEvents() {
     $('vocValue').textContent = event.target.value + '%';
     applyMixPreviewGains();
   };
-  $('delay').oninput = () => {
-    if (!take) return;
-    syncMixTake(mixInstAudio.currentTime || mixLiveTime);
-    $('mixStatus').textContent = '人声起点已更新';
-    updateMixTakePlayhead();
-  };
-  // 两个面板都改同一份数据：这里只负责把输入接到 commitStartOffset / shiftNudge
-  $('delay').onchange = () => commitStartOffset(Number($('delay').value));
-  const compareInput = $('compareOffsetInput');
-  if (compareInput) {
-    compareInput.onchange = () => commitStartOffset(Number(compareInput.value));
-    compareInput.onkeydown = event => { if (event.key === 'Enter') compareInput.blur(); };
-  }
-  [['nudgeBack', 20], ['nudgeFwd', -20], ['compareNudgeBack', 20], ['compareNudgeFwd', -20]].forEach(([id, step]) => {
+  // 起点由录音时锁定，只有微调可以改；两个面板共用同一份 take.nudge
+  ['nudgeInput', 'compareNudgeInput'].forEach(id => {
+    const input = $(id);
+    if (!input) return;
+    input.onchange = () => applyNudge(Number(input.value));
+    input.onkeydown = event => { if (event.key === 'Enter') input.blur(); };
+  });
+  [['nudgeBack', 10], ['nudgeFwd', -10], ['compareNudgeBack', 10], ['compareNudgeFwd', -10]].forEach(([id, step]) => {
     const button = $(id);
     if (!button) return;
     button.onclick = () => shiftNudge(step);
