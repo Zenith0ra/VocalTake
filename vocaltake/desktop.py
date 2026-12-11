@@ -37,14 +37,37 @@ class WindowState:
 
     # ---- 无边框窗口 -------------------------------------------------------
     def hwnd(self):
-        if self._hwnd:
+        if self._hwnd and USER32.IsWindow(self._hwnd):
             return self._hwnd
-        # pywebview 的 window.native 在 6.x 上是 WebView 端的 JS 代理，取句柄会递归；
-        # 直接按窗口标题找 HWND 更可靠（应用本身是单实例）。
-        handle = USER32.FindWindowW(None, WINDOW_TITLE)
-        if handle:
-            self._hwnd = int(handle)
-        LOG.info("窗口句柄: %s", self._hwnd)
+        self._hwnd = 0
+        # 优先按当前进程 PID 枚举可见顶层窗口，避免 FindWindowW 误命中同名浏览器标签页或其他进程窗口
+        my_pid = os.getpid()
+        found = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+        def enum_cb(h, _lparam):
+            if not USER32.IsWindowVisible(h):
+                return True
+            pid = wintypes.DWORD()
+            USER32.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            if pid.value == my_pid:
+                length = USER32.GetWindowTextLengthW(h)
+                buf = ctypes.create_unicode_buffer(length + 1)
+                USER32.GetWindowTextW(h, buf, length + 1)
+                if buf.value == WINDOW_TITLE:
+                    found.insert(0, int(h))
+                    return False
+                found.append(int(h))
+            return True
+
+        USER32.EnumWindows(WNDENUMPROC(enum_cb), 0)
+        if found:
+            self._hwnd = found[0]
+        else:
+            handle = USER32.FindWindowW(None, WINDOW_TITLE)
+            if handle:
+                self._hwnd = int(handle)
+        LOG.info("窗口句柄: %s (pid=%s)", self._hwnd, my_pid)
         return self._hwnd
 
     def window_drag(self):

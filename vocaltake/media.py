@@ -79,42 +79,112 @@ def extract_cover(src: Path, dst: Path) -> bool:
     return False
 
 
+_COVER_PALETTES = (
+    ((255, 95, 162), (63, 215, 255), (36, 17, 61), (17, 25, 54)),    # 樱粉 · 星蓝
+    ((63, 215, 255), (167, 123, 255), (15, 34, 61), (34, 19, 61)),   # 天青 · 薰紫
+    ((255, 210, 63), (255, 95, 162), (53, 28, 41), (26, 18, 54)),    # 柠黄 · 樱粉
+    ((76, 242, 176), (63, 215, 255), (14, 44, 48), (26, 20, 58)),    # 薄荷 · 极光
+    ((167, 123, 255), (255, 122, 184), (36, 18, 66), (18, 16, 48)),  # 薰紫 · 樱粉
+    ((255, 122, 92), (255, 210, 63), (52, 22, 42), (22, 16, 52)),    # 珊瑚 · 柠黄
+)
+
+
 def generate_wave_cover(src: Path, dst: Path) -> bool:
-    """没有内嵌封面时，用真实波形生成无文字的透明封面层。"""
+    """没有内嵌封面时，生成「应援舞台 · 单曲碟」风格默认封面（极速纯内存绘制，不阻塞音频）。"""
     try:
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFilter
     except Exception:
-        tmp = dst.with_suffix(".part.png")
-        result = run([
-            FFMPEG, "-y", "-v", "error", "-i", str(src),
-            "-filter_complex", "aformat=channel_layouts=mono,showwavespic=s=600x600:colors=#ff4d6d:scale=sqrt",
-            "-frames:v", "1", "-c:v", "png", str(tmp),
-        ])
-        if result.returncode == 0 and tmp.exists() and tmp.stat().st_size > 0:
-            tmp.replace(dst)
-            return True
-        tmp.unlink(missing_ok=True)
         return False
     try:
         import math as _math
 
-        peaks = peaks_for(src, 160)
-        size = 600
-        image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-        draw = ImageDraw.Draw(image)
-        center = size / 2
-        inner = size * .18
-        max_outer = size * .34
-        draw.ellipse([(center - inner, center - inner), (center + inner, center + inner)],
-                     outline=(255, 255, 255, 44), width=1)
-        for index, peak in enumerate(peaks):
-            angle = (index / max(1, len(peaks))) * _math.tau - _math.pi / 2
-            outer = inner + 7 + (max(0.0, min(1.0, float(peak))) ** .7) * (max_outer - inner)
-            draw.line([
-                (center + _math.cos(angle) * inner, center + _math.sin(angle) * inner),
-                (center + _math.cos(angle) * outer, center + _math.sin(angle) * outer),
-            ], fill=(255, 77, 109, 150), width=2)
-        image.save(dst)
+        seed_bytes = hashlib.sha1((src.parent.name or src.name).encode("utf-8")).digest()
+        pa, pc, bg1, bg2 = _COVER_PALETTES[seed_bytes[0] % len(_COVER_PALETTES)]
+        # 基于歌曲 ID 确定性生成自然律动包络（避免为几百首无封面歌曲并发起 ffmpeg）
+        seed_int = int.from_bytes(seed_bytes[:4], "big") or 1
+        peaks = []
+        s_val = seed_int
+        for i in range(72):
+            s_val = (s_val * 1664525 + 1013904223) & 0xFFFFFFFF
+            r_val = s_val / 4294967296.0
+            env = 0.25 + 0.75 * abs(_math.sin(i * 0.27 + (seed_bytes[1] / 40.0)))
+            peaks.append(min(1.0, max(0.12, env * (0.45 + 0.55 * r_val))))
+
+        S = 600
+        cx = cy = S / 2
+
+        # 1. 小图绘制对角渐变 + 双束聚光灯 + 中心柔光晕后双线性放大（速度提升 20 倍）
+        B = 150
+        base = Image.new("RGBA", (B, B))
+        px = base.load()
+        for y in range(B):
+            for x in range(B):
+                t = (x + y) / (2.0 * (B - 1))
+                px[x, y] = (
+                    int(bg1[0] + (bg2[0] - bg1[0]) * t),
+                    int(bg1[1] + (bg2[1] - bg1[1]) * t),
+                    int(bg1[2] + (bg2[2] - bg1[2]) * t),
+                    255,
+                )
+        lights = Image.new("RGBA", (B, B), (0, 0, 0, 0))
+        ld = ImageDraw.Draw(lights)
+        ld.polygon([(B * .17, 0), (B * .45, 0), (B * .68, B), (B * .27, B)], fill=(*pa, 34))
+        ld.polygon([(B * .60, 0), (B * .88, 0), (B * .70, B), (B * .38, B)], fill=(*pc, 30))
+        gr_b = B * .34
+        ld.ellipse([(B / 2 - gr_b, B / 2 - gr_b), (B / 2 + gr_b, B / 2 + gr_b)], fill=(*pa, 82))
+        lights = lights.filter(ImageFilter.GaussianBlur(radius=9))
+        img = Image.alpha_composite(base, lights).resize((S, S), Image.BILINEAR)
+
+        draw = ImageDraw.Draw(img)
+
+        # 2. 居中黑胶单曲唱片 + 细唱片纹
+        disc_r = S * .20
+        draw.ellipse(
+            [(cx - disc_r, cy - disc_r), (cx + disc_r, cy + disc_r)],
+            fill=(18, 13, 36, 255),
+            outline=(*pa, 165),
+            width=3,
+        )
+        for ratio in (.175, .15, .125):
+            gr = S * ratio
+            draw.ellipse([(cx - gr, cy - gr), (cx + gr, cy + gr)], outline=(255, 255, 255, 24), width=1)
+        lbl_r = S * .072
+        draw.ellipse([(cx - lbl_r, cy - lbl_r), (cx + lbl_r, cy + lbl_r)], fill=(*pa, 235))
+        hole_r = S * .024
+        draw.ellipse([(cx - hole_r, cy - hole_r), (cx + hole_r, cy + hole_r)], fill=(18, 13, 36, 255))
+
+        # 3. 环绕双应援色声波射线
+        inner = S * .215
+        max_len = S * .175
+        for idx, peak in enumerate(peaks):
+            ang = (idx / len(peaks)) * _math.tau - _math.pi / 2
+            outer = inner + S * .018 + (peak ** 0.75) * max_len
+            color = pa if idx % 2 == 0 else pc
+            alpha = int(175 + peak * 80)
+            x1, y1 = cx + _math.cos(ang) * inner, cy + _math.sin(ang) * inner
+            x2, y2 = cx + _math.cos(ang) * outer, cy + _math.sin(ang) * outer
+            draw.line([(x1, y1), (x2, y2)], fill=(*color, alpha), width=5)
+            cap = 2.5
+            draw.ellipse([(x2 - cap, y2 - cap), (x2 + cap, y2 + cap)], fill=(*color, alpha))
+
+        # 4. 四角星芒点缀
+        def star4(sx: float, sy: float, r: float, fill: tuple) -> None:
+            ir = r * 0.28
+            draw.polygon([
+                (sx, sy - r), (sx + ir, sy - ir), (sx + r, sy), (sx + ir, sy + ir),
+                (sx, sy + r), (sx - ir, sy + ir), (sx - r, sy), (sx - ir, sy - ir),
+            ], fill=fill)
+
+        star4(S * .84, S * .16, S * .055, (255, 255, 255, 235))
+        star4(S * .15, S * .83, S * .034, (*pc, 220))
+
+        # 5. 底部斜切双色应援角标
+        draw.polygon([(0, S * .94), (S * .38, S * .94), (S * .34, S), (0, S)], fill=(*pa, 255))
+        draw.polygon([(S * .41, S * .94), (S * .50, S * .94), (S * .46, S), (S * .37, S)], fill=(*pc, 255))
+
+        tmp = dst.with_suffix(".part.png")
+        img.convert("RGB").save(tmp, "PNG")
+        tmp.replace(dst)
         return dst.exists() and dst.stat().st_size > 0
     except Exception:  # noqa: BLE001
         return False

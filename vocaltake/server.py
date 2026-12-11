@@ -817,37 +817,63 @@ def api_video(sid: str):
     return media_file(path, "video/mp4")
 
 
+_COVER_LOCKS_GUARD = None
+_COVER_LOCKS: Dict[str, Any] = {}
+
+
+def _cover_lock(sid: str):
+    global _COVER_LOCKS_GUARD
+    if _COVER_LOCKS_GUARD is None:
+        import threading as _th
+        _COVER_LOCKS_GUARD = _th.Lock()
+    with _COVER_LOCKS_GUARD:
+        lock = _COVER_LOCKS.get(sid)
+        if lock is None:
+            import threading as _th
+            lock = _th.Lock()
+            _COVER_LOCKS[sid] = lock
+        return lock
+
+
 @app.get("/api/songs/{sid}/cover")
 def api_cover(sid: str):
-    """专辑封面：优先内嵌原图；没有原图就用真实波形生成无文字封面。"""
+    """专辑封面：优先内嵌原图；没有原图就用舞台单曲碟默认封面（不占全局 SONG_LOCK）。"""
     meta = read_meta(sid)
     directory = song_dir(sid)
     if meta.get("video"):
         frame = poster(directory / meta["video"])
         if frame:
             return FileResponse(frame, media_type="image/jpeg")
-    with SONG_LOCK:
+
+    jpg = directory / "cover.jpg"
+    if jpg.is_file() and jpg.stat().st_size > 0:
+        return FileResponse(jpg, media_type="image/jpeg")
+    png = directory / "cover.png"
+    if png.is_file() and png.stat().st_size > 0 and meta.get("cover_style") == "stage_a":
+        return FileResponse(png, media_type="image/png")
+
+    with _cover_lock(sid):
         meta = read_meta(sid)
-        for name, mime in (("cover.jpg", "image/jpeg"), ("cover.png", "image/png")):
-            path = directory / name
-            if path.is_file() and path.stat().st_size > 0:
-                if meta.get("cover") != name or not meta.get("cover_revision"):
-                    meta["cover"] = name
-                    meta["cover_revision"] = time.time_ns()
-                    write_meta(sid, meta)
-                return FileResponse(path, media_type=mime)
+        if jpg.is_file() and jpg.stat().st_size > 0:
+            return FileResponse(jpg, media_type="image/jpeg")
+        if png.is_file() and png.stat().st_size > 0 and meta.get("cover_style") == "stage_a":
+            return FileResponse(png, media_type="image/png")
         source = directory / meta["file"]
         if not source.is_file():
             raise HTTPException(404, "音频文件不存在")
         revision = time.time_ns()
-        if extract_cover(source, directory / "cover.jpg"):
-            meta.update(cover="cover.jpg", cover_revision=revision)
-            write_meta(sid, meta)
-            return FileResponse(directory / "cover.jpg", media_type="image/jpeg")
-        if generate_wave_cover(source, directory / "cover.png"):
-            meta.update(cover="cover.png", cover_revision=revision)
-            write_meta(sid, meta)
-            return FileResponse(directory / "cover.png", media_type="image/png")
+        if extract_cover(source, jpg):
+            with SONG_LOCK:
+                m = read_meta(sid)
+                m.update(cover="cover.jpg", cover_revision=revision)
+                write_meta(sid, m)
+            return FileResponse(jpg, media_type="image/jpeg")
+        if generate_wave_cover(source, png):
+            with SONG_LOCK:
+                m = read_meta(sid)
+                m.update(cover="cover.png", cover_style="stage_a", cover_revision=revision)
+                write_meta(sid, m)
+            return FileResponse(png, media_type="image/png")
     raise HTTPException(404, "无法生成封面")
 
 
