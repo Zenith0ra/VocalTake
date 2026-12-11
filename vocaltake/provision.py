@@ -277,8 +277,7 @@ def _worker(mirror: Optional[str]) -> None:
             detect_gpu()
         except Exception:  # noqa: BLE001
             pass
-        _progress(100, "分离环境已就绪")
-        _update(done=True, running=False)
+        _update(pct=100, stage="分离环境已就绪", done=True, running=False)
         LOG.info("伴奏分离环境安装完成：%s (%s)", python, probe.stdout.decode("utf-8", "replace").strip())
     except Exception as error:  # noqa: BLE001 - 任何失败都要显示给用户
         cancelled = _CANCEL.is_set() or "已取消" in str(error)

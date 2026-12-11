@@ -1452,14 +1452,17 @@
       } catch (e) {
         if (e.status !== 409) { VT.toast(e.message, 'err'); return resolve(false); }
       }
-      clearInterval(sepPollTimer);
-      sepPollTimer = setInterval(async () => {
+      clearTimeout(sepPollTimer);
+      let settled = false;
+      const poll = async () => {
+        if (settled) return;
         try {
           const st = await api('/api/separation/status');
+          if (settled) return;
           Object.assign(VT.sep, st);
           VT.changed();
           if (!st.running) {
-            clearInterval(sepPollTimer);
+            settled = true;
             sepPollTimer = null;
             if (st.ready) {
               VT.toast('分离环境装好了，以后都能用', 'ok');
@@ -1469,9 +1472,12 @@
               if (st.error) VT.toast('安装失败：' + st.error, 'err');
               resolve(false);
             }
+            return;
           }
         } catch (_) {}
-      }, 1000);
+        if (!settled) sepPollTimer = setTimeout(poll, 1000);
+      };
+      sepPollTimer = setTimeout(poll, 1000);
     });
   };
   VT.cancelInstall = async () => {
