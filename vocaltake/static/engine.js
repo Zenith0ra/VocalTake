@@ -1742,6 +1742,9 @@
       }
     }
     VT.changed();
+    if (!VT.state.gpu_ready && !VT.offline) {
+      setTimeout(() => { if (!VT.state.gpu_ready && !VT.offline) VT.refreshState(false); }, 1500);
+    }
   };
 
   setInterval(() => { if (!VT.offline && !document.hidden) VT.refreshState(false); }, 30000);

@@ -160,6 +160,23 @@ _SIZE_RE = re.compile(r"\((\d+(?:\.\d+)?)\s*(B|KiB|MiB|GiB)\)")
 _UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
 
 
+def _has_nvidia_gpu() -> bool:
+    if os.environ.get("VOTAKE_FORCE_CPU", "").strip().lower() in ("1", "true", "yes"):
+        return False
+    try:
+        probe = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=CREATE_NO_WINDOW,
+            timeout=10,
+        )
+        return probe.returncode == 0 and bool(probe.stdout.decode("utf-8", "ignore").strip())
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _worker(mirror: Optional[str]) -> None:
     env = dict(os.environ)
     env["UV_PYTHON_INSTALL_DIR"] = str(PY_INSTALL_DIR)
@@ -168,6 +185,7 @@ def _worker(mirror: Optional[str]) -> None:
     try:
         RUNTIME.mkdir(parents=True, exist_ok=True)
         uv = _uv()
+        use_cuda = _has_nvidia_gpu()
 
         _progress(6, "准备 Python 运行环境")
         code = _stream(_spawn([uv, "python", "install", "3.12"], env), lambda line: None)
@@ -189,12 +207,8 @@ def _worker(mirror: Optional[str]) -> None:
         if _CANCEL.is_set():
             raise RuntimeError("已取消")
 
-        # numpy 是 demucs 直接 import 的，torch 的元数据里没有依赖它，得显式装
-        packages = [f"torch=={TORCH_VERSION}", f"torchaudio=={TORCH_VERSION}", "demucs", "numpy"]
-        command = [uv, "pip", "install", "--python", python, *packages]
-        if mirror:
-            command += ["--index-url", mirror]
-        _progress(15, "下载 PyTorch 与 Demucs")
+        # 检测到 NVIDIA 显卡时优先安装 CUDA 12.8 版 PyTorch（支持 RTX 50/40/30 系列），否则安装 CPU 版
+        expected = 2400 * 1024 * 1024 if use_cuda else EXPECTED_BYTES
         seen: set[str] = set()
         downloaded = [0]
 
@@ -205,13 +219,37 @@ def _worker(mirror: Optional[str]) -> None:
                 if key not in seen:
                     seen.add(key)
                     downloaded[0] += int(float(match.group(1)) * _UNITS[match.group(2)])
-                    pct = 15 + 75 * min(1.0, downloaded[0] / EXPECTED_BYTES)
+                    pct = 15 + 75 * min(1.0, downloaded[0] / expected)
                     _progress(pct, f"下载组件 {human_bytes(downloaded[0])}", downloaded[0])
                 return
             if line.startswith("Installed ") or line.startswith("Prepared "):
                 _progress(92, "安装组件")
 
-        code = _stream(_spawn(command, env), on_line)
+        if use_cuda:
+            _progress(15, "检测到 NVIDIA GPU，下载 CUDA 版 PyTorch")
+            torch_cmd = [
+                uv, "pip", "install", "--python", python,
+                f"torch=={TORCH_VERSION}", f"torchaudio=={TORCH_VERSION}",
+                "--index-url", "https://download.pytorch.org/whl/cu128",
+            ]
+            code = _stream(_spawn(torch_cmd, env), on_line)
+            if _CANCEL.is_set():
+                raise RuntimeError("已取消")
+            if code != 0:
+                raise RuntimeError("安装 CUDA 版 PyTorch 失败，请检查网络后重试")
+            _progress(86, "安装 Demucs 伴奏分离组件")
+            demucs_cmd = [uv, "pip", "install", "--python", python, "demucs", "numpy"]
+            if mirror:
+                demucs_cmd += ["--index-url", mirror]
+            code = _stream(_spawn(demucs_cmd, env), on_line)
+        else:
+            packages = [f"torch=={TORCH_VERSION}", f"torchaudio=={TORCH_VERSION}", "demucs", "numpy"]
+            command = [uv, "pip", "install", "--python", python, *packages]
+            if mirror:
+                command += ["--index-url", mirror]
+            _progress(15, "下载 PyTorch 与 Demucs")
+            code = _stream(_spawn(command, env), on_line)
+
         if _CANCEL.is_set():
             raise RuntimeError("已取消")
         if code != 0:
@@ -219,7 +257,7 @@ def _worker(mirror: Optional[str]) -> None:
 
         _progress(96, "检查安装结果")
         probe = subprocess.run(
-            [python, "-c", "import torch, demucs; print(torch.__version__)"],
+            [python, "-c", "import torch, demucs; print(torch.__version__, 'cuda=' + str(torch.cuda.is_available()))"],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             creationflags=CREATE_NO_WINDOW,
@@ -229,9 +267,15 @@ def _worker(mirror: Optional[str]) -> None:
             raise RuntimeError("安装完成但无法导入 demucs，请重试")
         MARKER.write_text(time.strftime("%Y-%m-%d %H:%M:%S") + "\n" + probe.stdout.decode("utf-8", "replace").strip(), "utf-8")
         reset_demucs_lookup()
+        # 安装完成后立即重新探测 GPU，让设置页和后续分离实时切换到 CUDA
+        try:
+            from .tasks import detect_gpu
+            detect_gpu()
+        except Exception:  # noqa: BLE001
+            pass
         _progress(100, "分离环境已就绪")
         _update(done=True, running=False)
-        LOG.info("伴奏分离环境安装完成：%s", python)
+        LOG.info("伴奏分离环境安装完成：%s (%s)", python, probe.stdout.decode("utf-8", "replace").strip())
     except Exception as error:  # noqa: BLE001 - 任何失败都要显示给用户
         cancelled = _CANCEL.is_set() or "已取消" in str(error)
         LOG.warning("安装分离环境失败：%s", error)

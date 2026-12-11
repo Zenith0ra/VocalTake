@@ -398,6 +398,10 @@
         $$('#nav .nv').forEach((b) => b.classList.toggle('on', b.dataset.pg === pg));
         $('#main').scrollTop = 0;
         renderAll();
+        if (pg === 'config') {
+          VT.refreshState(true);
+          VT.api('/api/separation/status').then((st) => { Object.assign(VT.sep, st); renderConfig(); }).catch(() => {});
+        }
       }
 
       $$('#nav .nv').forEach((b) => b.addEventListener('click', () => goPage(b.dataset.pg)));
@@ -1774,9 +1778,9 @@
           <div class="pnl">
             <div class="ph"><span class="en">SYSTEM STATUS</span><span class="zh">本地引擎状态</span></div>
             <dl class="stt">
-              <dt>GPU 加速</dt><dd><i class="okdot${st.gpu ? '' : ' no'}"></i>${st.gpu ? VT.esc(st.gpu_name || 'GPU') : 'CPU 模式'}</dd>
+              <dt>GPU 加速</dt><dd><i class="okdot${st.gpu ? '' : ' no'}"></i>${!st.gpu_ready ? '正在检测 GPU…' : (st.gpu ? `${VT.esc(st.gpu_name || 'NVIDIA GPU')} · CUDA` : (st.gpu_name ? `CPU 模式（检测到 ${VT.esc(st.gpu_name)}）` : 'CPU 模式'))}</dd>
               <dt>FFmpeg</dt><dd><i class="okdot${st.ffmpeg ? '' : ' no'}"></i>${st.ffmpeg ? '已就绪' : '未检测到'}</dd>
-              <dt>分离模型</dt><dd><i class="okdot${st.model_ready && VT.sep.ready ? '' : ' no'}"></i>${st.model_ready && VT.sep.ready ? 'Demucs 已就绪' : '未安装（首次分离时下载）'}</dd>
+              <dt>分离环境</dt><dd><i class="okdot${st.demucs || VT.sep.ready ? '' : ' no'}"></i>${(st.demucs || VT.sep.ready) ? (st.model_ready ? '已就绪（环境与模型均已安装）' : '运行环境已就绪（首次分离自动下载模型）') : '未安装（首次分离时下载）'}</dd>
               <dt>数据目录</dt><dd title="${VT.esc(st.root)}">${VT.esc(st.root || '—')}</dd>
             </dl>
             <div class="ph" style="margin-top:16px"><span class="en">SHORTCUTS</span><span class="zh">全局快捷键一览</span></div>

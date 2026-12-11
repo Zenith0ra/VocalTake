@@ -35,6 +35,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config
 from . import provision
+from . import tasks as _tasks
 from .config import (
     MUSIC_DIRS_FROM_ENV,
     AUDIO_EXT,
@@ -181,9 +182,9 @@ async def local_origin(request: Request, call_next):
 def api_health():
     return {
         "app": "VocalTake",
-        "gpu": GPU,
+        "gpu": _tasks.GPU,
         "gpu_ready": gpu_ready(),
-        "gpu_name": GPU_NAME,
+        "gpu_name": _tasks.GPU_NAME,
         "jobs": len(running_jobs()),
     }
 
@@ -231,21 +232,25 @@ def api_state(request: Request) -> Response:
     # 先算 ETag、能命中 304 就直接返回，避免为"没变化"的轮询组装整份曲库
     # 注意顺序：count() 首次调用会建立索引并推进 revision，必须先取数量再取 revision
     count = INDEX.count()
-    etag = f'W/"{INDEX.revision}-{count}-{_pref_stamp()}"'
+    is_gpu = bool(_tasks.GPU)
+    is_gpu_ready = bool(gpu_ready())
+    is_demucs = bool(demucs_ready())
+    is_model = is_demucs and _checkpoints().exists()
+    etag = f'W/"{INDEX.revision}-{count}-{_pref_stamp()}-{int(is_gpu)}{int(is_gpu_ready)}{int(is_demucs)}{int(is_model)}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag})
     prefs = preferences()
     payload = {
         "songs": INDEX.songs(),
         "preferences": prefs.model_dump(),
-        "gpu": GPU,
-        "gpu_name": GPU_NAME,
-        "gpu_ready": gpu_ready(),
+        "gpu": is_gpu,
+        "gpu_name": _tasks.GPU_NAME,
+        "gpu_ready": is_gpu_ready,
         "jobs": [job_public(job) for job in running_jobs()],
         "ffmpeg": FFMPEG,
         "root": str(ROOT),
-        "model_ready": demucs_ready() and _checkpoints().exists(),
-        "demucs": demucs_ready(),
+        "model_ready": is_model,
+        "demucs": is_demucs,
         "revision": INDEX.revision,
         "frozen": FROZEN,
         "defaults": {
