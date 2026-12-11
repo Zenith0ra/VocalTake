@@ -77,7 +77,7 @@ class ServerTests(unittest.TestCase):
         with self.server() as (base, root):
             with urlopen(base, timeout=5) as response:
                 self.assertIn(b"Vocal Take", response.read())
-            for asset in ("main.js", "recording.js", "icons.js", "styles.css", "studio.jpg", "favicon.svg"):
+            for asset in ("engine.js", "main.js", "styles.css", "favicon.svg", "icon.png"):
                 with self.subTest(asset=asset), urlopen(f"{base}/{asset}", timeout=5) as response:
                     self.assertTrue(response.read(1))
             self.assertTrue((root / "data" / "library").is_dir())
