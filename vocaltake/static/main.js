@@ -1998,18 +1998,29 @@
         $('#cfCancel', m.wrap).onclick = () => { done(null); m.close(); };
       });
 
+      const fmtBytes = (b) => {
+        const n = Number(b) || 0;
+        if (n < 1024) return n + ' B';
+        if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+        if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + ' MB';
+        return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+      };
+
       let activeInstallModal = null;
       VT.on('install', ({ resolve }) => {
         let settled = false;
         const done = (v) => { if (!settled) { settled = true; activeInstallModal = null; resolve(v); } };
+        const hasGpu = Boolean(VT.state.gpu_name);
+        const estText = hasGpu ? '约 2.6 GB（CUDA 加速版）' : '约 600 MB';
+        const gpuNote = hasGpu ? `检测到 <b>${VT.esc(VT.state.gpu_name)}</b>，将自动安装 CUDA 加速版 PyTorch + Demucs，` : '伴奏分离使用本地神经网络模型（PyTorch + Demucs），';
         const m = showModal({
           en: 'SEPARATION ENGINE', title: '首次分离需要安装伴奏分离环境',
-          body: `<p>伴奏分离使用本地神经网络模型（PyTorch + Demucs），下载体积约 <b>600 MB</b>（${VT.esc(VT.sep.size || '612 MB')}），<strong>装一次即可永久离线使用</strong>。</p>
+          body: `<p>${gpuNote}下载体积<b>${estText}</b>，<strong>装一次即可永久离线使用</strong>。</p>
             <div id="instProg" hidden style="margin-top:12px">
-              <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:800"><span id="instSt">准备下载…</span><span id="instDl">0 / ${VT.esc(VT.sep.size || '612 MB')}</span></div>
+              <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:800"><span id="instSt">准备下载…</span><span id="instDl">0%</span></div>
               <div class="pbar" style="height:8px"><i id="instBar" style="--p:0%"></i></div>
             </div>`,
-          foot: `<button class="btn" id="instLater">稍后再说</button><button class="btn pri" id="instNow">现在安装（约 600MB）</button>`,
+          foot: `<button class="btn" id="instLater">稍后再说</button><button class="btn pri" id="instNow">${hasGpu ? '现在安装（CUDA 版）' : '现在安装（约 600 MB）'}</button>`,
           onClose: () => { if (VT.sep.running) VT.cancelInstall(); done(false); },
         });
         activeInstallModal = m;
@@ -2027,9 +2038,11 @@
       function updateInstallModal() {
         if (!activeInstallModal || !activeInstallModal.wrap.isConnected) return;
         const w = activeInstallModal.wrap;
-        $('#instSt', w).textContent = `${VT.sep.stage || '准备中…'} (${Math.round(VT.sep.pct || 0)}%)`;
-        $('#instDl', w).textContent = `${VT.sep.downloaded || 0} / ${VT.sep.size || '612 MB'}`;
-        $('#instBar', w).style.setProperty('--p', Math.round(VT.sep.pct || 0) + '%');
+        const pct = Math.round(VT.sep.pct || 0);
+        const dl = Number(VT.sep.downloaded) || 0;
+        $('#instSt', w).textContent = VT.sep.stage || '准备中…';
+        $('#instDl', w).textContent = dl > 0 ? `${fmtBytes(dl)} · ${pct}%` : `${pct}%`;
+        $('#instBar', w).style.setProperty('--p', pct + '%');
       }
 
       function openEditSongModal(song) {
