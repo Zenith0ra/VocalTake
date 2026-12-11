@@ -214,16 +214,20 @@ def _worker(mirror: Optional[str]) -> None:
 
         def on_line(line: str) -> None:
             match = _SIZE_RE.search(line)
-            if match and ("Downloading" in line or "Downloaded" in line):
-                key = line.split("Downloading")[-1].split("Downloaded")[-1].strip()[:60]
+            if "Downloading " in line:
+                pkg = line.split("Downloading ", 1)[-1].strip()[:50]
+                _update(stage=f"正在下载 {pkg}…")
+                return
+            if match and "Downloaded " in line:
+                key = line.split("Downloaded ", 1)[-1].strip()[:60]
                 if key not in seen:
                     seen.add(key)
                     downloaded[0] += int(float(match.group(1)) * _UNITS[match.group(2)])
                     pct = 15 + 75 * min(1.0, downloaded[0] / expected)
-                    _progress(pct, f"下载组件 {human_bytes(downloaded[0])}", downloaded[0])
+                    _progress(pct, f"已下载 {human_bytes(downloaded[0])}", downloaded[0])
                 return
             if line.startswith("Installed ") or line.startswith("Prepared "):
-                _progress(92, "安装组件")
+                _progress(92, "正在解压并安装组件…")
 
         if use_cuda:
             _progress(15, "检测到 NVIDIA GPU，下载 CUDA 版 PyTorch")
@@ -297,7 +301,7 @@ def status() -> Dict[str, object]:
         snapshot = dict(STATE)
     snapshot["ready"] = installed()
     snapshot["python"] = python
-    snapshot["size"] = human_bytes(_dir_size(RUNTIME)) if RUNTIME.exists() else "0 B"
+    snapshot["size"] = "安装中…" if snapshot.get("running") else (human_bytes(_dir_size(RUNTIME)) if RUNTIME.exists() else "0 B")
     return snapshot
 
 
