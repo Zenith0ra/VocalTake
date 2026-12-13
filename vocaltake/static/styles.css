@@ -601,9 +601,9 @@ body[data-theme=light] .pens{background:#211938}
 .wb-lanes-g{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 .hints{display:flex;flex-direction:column;gap:6px}
 
-/* ---------- CONFIG & 界面皮肤卡片 ---------- */
-.cfg{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:14px;align-items:start}
-.cfg .pnl{padding:16px 18px}
+/* ---------- CONFIG ---------- */
+.cfg{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:stretch}
+.cfg .pnl{padding:16px 18px;display:flex;flex-direction:column}
 
 
 
@@ -622,11 +622,15 @@ body[data-theme=light] .pens{background:#211938}
 
 
 
-.row{display:flex;align-items:center;gap:12px;padding:9px 0;border-top:1px dashed var(--line);flex-wrap:wrap}
+.row{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px dashed var(--line);flex-wrap:wrap}
 .ph+.row{border-top:0}
-.row>label{font-weight:800;min-width:96px;font-size:13px}
+.row>label{font-weight:800;width:76px;flex:none;font-size:13px}
 .row>label small{display:block;font-size:11px;color:var(--mute);font-weight:700}
 .row .ctl{flex:1;display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.row .ctl.nowrap{flex-wrap:nowrap;gap:6px}
+.row .ctl.nowrap .path{flex:1 1 0;min-width:0}
+.row .ctl.cache-row{flex-wrap:nowrap;justify-content:space-between;gap:8px}
+.cache-info{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
 .row .full{flex-basis:100%}
 .themes{display:flex;gap:8px;flex-wrap:wrap}
 .thm{border:0;cursor:pointer;width:132px;padding:0;background:transparent;text-align:left;color:var(--text)}
@@ -653,8 +657,12 @@ body[data-theme=light] .pens{background:#211938}
 .stt dd{font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .okdot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:6px;box-shadow:0 0 6px var(--ok)}
 .okdot.no{background:var(--warn);box-shadow:0 0 6px var(--warn)}
-.path{font-family:Consolas,monospace;font-size:12px;padding:5px 10px;background:var(--panel2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 160px}
+.path{font-family:Consolas,monospace;font-size:12px;padding:5px 10px;background:var(--panel2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 0}
 .path small{color:var(--mute);font-family:var(--f-body)}
+.lyr-st{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;padding:3px 10px;background:var(--panel2);color:var(--sub);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;clip-path:polygon(6px 0,100% 0,calc(100% - 6px) 100%,0 100%)}
+.lyr-st i{width:6px;height:6px;border-radius:50%;flex:none;background:var(--mute)}
+.lyr-st.local{color:var(--text)}.lyr-st.local i{background:var(--ok);box-shadow:0 0 6px var(--ok)}
+.lyr-st.saved i{background:var(--pl)}
 
 /* ---------- 浮层：抽屉 / 弹窗 / toast / 拖放 ---------- */
 #jobs{position:fixed;top:64px;right:16px;width:370px;max-width:calc(100vw - 32px);max-height:calc(100vh - 170px);overflow:auto;z-index:60;background:var(--bg2);

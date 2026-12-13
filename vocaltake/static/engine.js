@@ -384,6 +384,27 @@
     return d.results || [];
   };
 
+  VT.searchLocalLyrics = async (q) => {
+    const d = await api(`/api/lyrics/local?q=${encodeURIComponent(q || '')}`);
+    return d;
+  };
+
+  VT.applyLocalLyrics = async (sid, path) => {
+    try {
+      const d = await api(`/api/songs/${encodeURIComponent(sid)}/lyrics/local`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path }),
+      });
+      lyricsCache.delete(sid);
+      await VT.refreshState(true);
+      await VT.fetchLyrics(sid);
+      VT.toast(`已选用本地歌词：${d.name || ''}`, 'ok');
+    } catch (e) {
+      VT.toast(e.message, 'err');
+    }
+  };
+
   /* ---------------- Core State ---------------- */
   VT.songs = [];
   VT.song = (id) => VT.songs.find((s) => s.id === id);
@@ -1540,7 +1561,12 @@
 
   VT.pickFolder = async (field) => {
     try {
-      const d = await api('/api/system/pick-folder', { method: 'POST' });
+      const initial = VT.prefs[field] || VT.state.defaults?.[field] || '';
+      const d = await api('/api/system/pick-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ initial }),
+      });
       if (d && d.path) {
         VT.prefs[field] = d.path;
         VT.savePrefs(true);

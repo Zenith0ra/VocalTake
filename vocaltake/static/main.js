@@ -800,7 +800,15 @@
         const offTxt = (offSec >= 0 ? '+' : '') + offSec.toFixed(1) + 's';
 
         const bar = $('#liveBar');
-        const barSig = `${s?.id || ''}|${s?.title || ''}|${s?.artist || ''}|${lyr.lines.length}|${lyr.hasTrans}|${lyr.hasKana}|${ui.lyrMode}|${ui.lyrStyle}|${!!s?.has_video}|${P.view}|${offMs}|${lyr.raw?.source?.name || ''}`;
+        const srcInfo = lyr.raw?.source;
+        const lyrBadge = !s ? '' : (
+          srcInfo?.kind === 'local'
+            ? `<span class="lyr-st local" title="本地同步：${VT.esc(srcInfo.name || '')}"><i></i>本地同步 · ${VT.esc(srcInfo.name || '')}${srcInfo.word ? ' · 逐字' : ''}</span>`
+            : (lyr.lines.length
+              ? `<span class="lyr-st saved" title="已保存歌词"><i></i>已匹配歌词${srcInfo?.word ? ' · 逐字' : ''}</span>`
+              : `<span class="lyr-st" title="尚未匹配或同步歌词"><i></i>未同步歌词</span>`)
+        );
+        const barSig = `${s?.id || ''}|${s?.title || ''}|${s?.artist || ''}|${lyr.lines.length}|${lyr.hasTrans}|${lyr.hasKana}|${ui.lyrMode}|${ui.lyrStyle}|${!!s?.has_video}|${P.view}|${offMs}|${srcInfo?.kind || ''}|${srcInfo?.name || ''}`;
         if (bar.dataset.sig !== barSig) {
           bar.dataset.sig = barSig;
           bar.innerHTML = `
@@ -821,9 +829,9 @@
               <button class="${P.view === 'mv' ? 'on' : ''}" data-vw="mv">MV</button>
             </div>` : ''}
           <div class="sp"></div>
-          ${lyr.raw?.source ? `<span class="src" title="${VT.esc(lyr.raw.source.name || '')}">来源：${VT.esc(lyr.raw.source.name || '')}${lyr.raw.source.word ? ' · 逐字' : ''}</span>` : ''}
+          ${lyrBadge}
           ${s ? `<span class="offpill${offMs ? ' nz' : ''}" id="barOff">偏移 ${offTxt}</span>` : ''}
-          ${s ? `<button class="btn sm" id="btnLyrSearch">搜词</button><button class="btn sm" id="btnLyrEdit">编辑 LRC</button>` : ''}`;
+          ${s ? `<button class="btn sm" id="btnLyrSearch">歌词库</button><button class="btn sm" id="btnLyrEdit">编辑 LRC</button>` : ''}`;
 
           $$('#lyrModeSeg button', bar).forEach((b) => { b.onclick = () => { ui.lyrMode = b.dataset.lm; lastBuiltLyrKey = ''; renderLive(); }; });
           $$('#lyrStyleSeg button', bar).forEach((b) => { b.onclick = () => { ui.lyrStyle = b.dataset.ls; renderLive(); }; });
@@ -1735,35 +1743,34 @@
             <div class="ph"><span class="en">FOLDERS &amp; CACHE</span><span class="zh">目录与缓存</span></div>
             <div class="row">
               <label>音频目录</label>
-              <div class="ctl">
+              <div class="ctl nowrap">
                 <div class="path" title="${VT.esc(VT.prefs.audio_dir || st.defaults.audio_dir)}">${VT.esc(VT.prefs.audio_dir || st.defaults.audio_dir || '未设置')}${!VT.prefs.audio_dir ? ' <small>(默认)</small>' : ''}</div>
-                <button class="btn xs" id="pickAudio">选择文件夹</button>
+                <button class="btn xs" id="pickAudio">选择</button>
                 <button class="btn xs" id="rstAudio">重置</button>
               </div>
               ${st.folder_state?.audio === false ? `<div class="full hint err">${ICO.warn}<span>目录不存在，请重新选择</span></div>` : ''}
             </div>
             <div class="row">
               <label>歌词目录</label>
-              <div class="ctl">
+              <div class="ctl nowrap">
                 <div class="path" title="${VT.esc(VT.prefs.lyrics_dir || st.defaults.lyrics_dir)}">${VT.esc(VT.prefs.lyrics_dir || st.defaults.lyrics_dir || '未设置')}${!VT.prefs.lyrics_dir ? ' <small>(默认)</small>' : ''}</div>
-                <button class="btn xs" id="pickLyr">选择文件夹</button>
+                <button class="btn xs" id="pickLyr">选择</button>
                 <button class="btn xs" id="rstLyr">重置</button>
               </div>
               ${st.folder_state?.lyrics === false ? `<div class="full hint err">${ICO.warn}<span>目录不存在，请重新选择</span></div>` : ''}
             </div>
             <div class="row">
               <label>曲库目录</label>
-              <div class="ctl">
+              <div class="ctl nowrap">
                 <div class="path" title="${VT.esc(st.root)}">${VT.esc(st.root || '本地数据目录')}</div>
                 <button class="btn xs pri" id="btnOpenLibDir">打开目录</button>
               </div>
             </div>
             <div class="row">
               <label>本地缓存</label>
-              <div class="ctl">
-                <b>${VT.esc(VT.cache.size)}</b><span class="muted">· ${VT.cache.files} 个文件（上限 ${VT.esc(VT.cache.limit)}）</span>
-                <div class="sp"></div>
-                <button class="btn sm" id="btnClean">清理缓存</button>
+              <div class="ctl cache-row">
+                <span class="cache-info" title="${VT.esc(VT.cache.size)} · ${VT.cache.files} 个文件（上限 ${VT.esc(VT.cache.limit)}）"><b>${VT.esc(VT.cache.size)}</b><span class="muted"> · ${VT.cache.files} 个文件（上限 ${VT.esc(VT.cache.limit)}）</span></span>
+                <button class="btn xs" id="btnClean">清理缓存</button>
               </div>
               <div class="full note">只删除可重新生成的波形、变调与临时转码文件，不会删除曲库音频和你的录音作品。</div>
             </div>
@@ -2078,39 +2085,85 @@
       }
 
       function openLyricsSearchModal(song) {
+        let tab = 'local';
         const m = showModal({
-          en: 'LYRICS SEARCH', title: `搜索歌词 · 《${song.title}》`, wide: true,
-          body: `<div style="display:flex;gap:8px"><input class="inp" id="lsQ" style="flex:1" value="${VT.esc(song.title)}" placeholder="输入歌名或歌手"><button class="btn pri" id="lsGo">搜索</button></div>
-            <div class="ls-res" id="lsRes"><div class="note">正在搜索在线歌词…</div></div>`,
+          en: 'LYRICS LIBRARY', title: `歌词库 · 《${song.title}》`, wide: true,
+          body: `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
+              <div class="seg" id="lsTab">
+                <button class="on" data-t="local">本地歌词库</button>
+                <button data-t="online">在线搜词</button>
+              </div>
+              <div class="sp"></div>
+              <input type="file" id="lsFileIn" accept=".lrc,.txt" hidden>
+              <button class="btn xs" id="lsImportFile">导入 .lrc 文件</button>
+            </div>
+            <div style="display:flex;gap:8px"><input class="inp" id="lsQ" style="flex:1" value="${VT.esc(song.title)}" placeholder="输入歌名或歌手筛选"><button class="btn pri" id="lsGo">搜索</button></div>
+            <div class="ls-res" id="lsRes"><div class="note">正在加载…</div></div>`,
           foot: '<button class="btn" id="lsCls">关闭</button>',
         });
         $('#lsCls', m.wrap).onclick = () => m.close();
+        $('#lsImportFile', m.wrap).onclick = () => $('#lsFileIn', m.wrap).click();
+        $('#lsFileIn', m.wrap).onchange = async (e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const text = await f.text();
+          await VT.saveLyrics(song.id, text);
+          m.close();
+        };
         const run = async () => {
           const box = $('#lsRes', m.wrap);
+          const q = $('#lsQ', m.wrap).value.trim();
           box.innerHTML = '<div class="note"><span class="spin"></span> 正在搜索…</div>';
           try {
-            const res = await VT.searchLyrics($('#lsQ', m.wrap).value.trim());
-            if (!res.length) {
-              box.innerHTML = '<div class="note">没有找到匹配的歌词，试试修改搜索关键词。</div>';
-              return;
+            if (tab === 'local') {
+              const data = await VT.searchLocalLyrics(q);
+              const res = data.results || [];
+              if (!res.length) {
+                box.innerHTML = `<div class="note">本地歌词目录里没有匹配「${VT.esc(q)}」的 .lrc 文件，可清空关键词浏览全部，或切换到「在线搜词」。</div>`;
+                return;
+              }
+              box.innerHTML = res.map((r, i) => `<div class="ls-item">
+                <div><b>${VT.esc(r.name)}</b> ${r.word ? '<span class="tag pl">逐字</span>' : '<span class="tag">本地 LRC</span>'}<br><small>${VT.esc(r.preview || r.path)}</small></div>
+                <button class="btn sm pri" data-loc="${i}">选用</button>
+              </div>`).join('');
+              $$('[data-loc]', box).forEach((b) => {
+                b.onclick = async () => {
+                  const item = res[+b.dataset.loc];
+                  await VT.applyLocalLyrics(song.id, item.path);
+                  m.close();
+                };
+              });
+            } else {
+              const res = await VT.searchLyrics(q);
+              if (!res.length) {
+                box.innerHTML = '<div class="note">没有找到匹配的歌词，试试修改搜索关键词。</div>';
+                return;
+              }
+              box.innerHTML = res.map((r, i) => `<div class="ls-item">
+                <div><b>${VT.esc(r.track || r.title || '')}</b> <span class="tag ${r.synced ? 'pl' : ''}">${r.synced ? '逐行同步' : '纯文本'}</span><br><small>${VT.esc(r.artist || '')}${r.album ? ' · ' + VT.esc(r.album) : ''} · ${VT.fmt(r.duration)}</small></div>
+                <button class="btn sm pri" data-li="${i}">选用</button>
+                ${!r.synced ? '<div class="warnline">⚠ 纯文本不含时间戳，选用后将按平均间隔估算时间，可能无法精准对拍。</div>' : ''}
+                <pre>${VT.esc((r.syncedLyrics || r.plainLyrics || '').slice(0, 140))}</pre>
+              </div>`).join('');
+              $$('[data-li]', box).forEach((b) => {
+                b.onclick = () => {
+                  const item = res[+b.dataset.li];
+                  VT.saveLyrics(song.id, item.synced ? item.syncedLyrics : item.plainLyrics);
+                  m.close();
+                };
+              });
             }
-            box.innerHTML = res.map((r, i) => `<div class="ls-item">
-              <div><b>${VT.esc(r.track || r.title || '')}</b> <span class="tag ${r.synced ? 'pl' : ''}">${r.synced ? '逐行同步' : '纯文本'}</span><br><small>${VT.esc(r.artist || '')}${r.album ? ' · ' + VT.esc(r.album) : ''} · ${VT.fmt(r.duration)}</small></div>
-              <button class="btn sm pri" data-li="${i}">选用</button>
-              ${!r.synced ? '<div class="warnline">⚠ 纯文本不含时间戳，选用后将按平均间隔估算时间，可能无法精准对拍。</div>' : ''}
-              <pre>${VT.esc((r.syncedLyrics || r.plainLyrics || '').slice(0, 140))}</pre>
-            </div>`).join('');
-            $$('[data-li]', box).forEach((b) => {
-              b.onclick = () => {
-                const item = res[+b.dataset.li];
-                VT.saveLyrics(song.id, item.synced ? item.syncedLyrics : item.plainLyrics);
-                m.close();
-              };
-            });
           } catch (err) {
             box.innerHTML = `<div class="hint err">${ICO.warn}<span>${VT.esc(err.message)}</span></div>`;
           }
         };
+        $$('#lsTab button', m.wrap).forEach((b) => {
+          b.onclick = () => {
+            tab = b.dataset.t;
+            $$('#lsTab button', m.wrap).forEach((x) => x.classList.toggle('on', x === b));
+            run();
+          };
+        });
         $('#lsGo', m.wrap).onclick = run;
         $('#lsQ', m.wrap).onkeydown = (e) => { if (e.key === 'Enter') run(); };
         run();

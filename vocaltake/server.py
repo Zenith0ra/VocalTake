@@ -313,16 +313,69 @@ def api_separation_cancel():
 
 
 @app.post("/api/system/pick-folder")
-async def api_pick_folder():
-    """弹出 Windows 文件夹选择框（在服务端用 PowerShell 打开，避免前端拿不到路径）。"""
+async def api_pick_folder(payload: Optional[Dict[str, Any]] = None):
+    """弹出 Windows 现代文件资源管理器风格文件夹选择框（IFileOpenDialog + FOS_PICKFOLDERS）。"""
+    initial = str((payload or {}).get("initial") or "").strip().replace("'", "''")
     script = (
-        # PowerShell 5.1 默认按控制台的 ANSI 代码页输出，中文路径会变成乱码；强制 UTF-8。
-        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);"
-        "Add-Type -AssemblyName System.Windows.Forms;"
-        "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
-        "$d.Description = '选择文件夹';"
-        "$d.ShowNewFolderButton = $true;"
-        "if ($d.ShowDialog() -eq 'OK') { [Console]::Out.Write($d.SelectedPath) }"
+        "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n"
+        "$cs = @'\n"
+        "using System;\n"
+        "using System.Runtime.InteropServices;\n"
+        "public static class ModernFolderPicker {\n"
+        '    [ComImport, Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7")]\n'
+        "    private class FileOpenDialog {}\n"
+        '    [ComImport, Guid("42f85136-db7e-439c-85f1-e4075d135fc8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
+        "    private interface IFileOpenDialog {\n"
+        "        [PreserveSig] int Show(IntPtr parent);\n"
+        "        void SetFileTypes(); void SetFileTypeIndex(); void GetFileTypeIndex(); void Advise(); void Unadvise();\n"
+        "        void SetOptions(uint fos);\n"
+        "        void GetOptions(out uint fos);\n"
+        "        void SetDefaultFolder(IShellItem psi);\n"
+        "        void SetFolder(IShellItem psi);\n"
+        "        void GetFolder(out IShellItem ppsi);\n"
+        "        void GetCurrentSelection(out IShellItem ppsi);\n"
+        "        void SetFileName([MarshalAs(UnmanagedType.LPWStr)] string pszName);\n"
+        "        void GetFileName([MarshalAs(UnmanagedType.LPWStr)] out string pszName);\n"
+        "        void SetTitle([MarshalAs(UnmanagedType.LPWStr)] string pszTitle);\n"
+        "        void SetOkButtonLabel([MarshalAs(UnmanagedType.LPWStr)] string pszText);\n"
+        "        void SetFileNameLabel();\n"
+        "        void GetResult(out IShellItem ppsi);\n"
+        "        void AddPlace(); void SetDefaultExtension(); void Close(); void SetClientGuid(); void ClearClientData(); void SetFilter();\n"
+        "    }\n"
+        '    [ComImport, Guid("43826D1E-E718-42EE-BC55-A1E261C37BFE"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]\n'
+        "    private interface IShellItem {\n"
+        "        void BindToHandler(); void GetParent();\n"
+        "        void GetDisplayName(uint sigdnName, [MarshalAs(UnmanagedType.LPWStr)] out string ppszName);\n"
+        "        void GetAttributes(); void Compare();\n"
+        "    }\n"
+        '    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]\n'
+        "    private static extern int SHCreateItemFromParsingName(string pszPath, IntPtr pbc, ref Guid riid, out IShellItem ppv);\n"
+        "    public static string Pick(string initialDir) {\n"
+        "        var dlg = (IFileOpenDialog)new FileOpenDialog();\n"
+        "        uint opt;\n"
+        "        dlg.GetOptions(out opt);\n"
+        "        dlg.SetOptions(opt | 0x20 | 0x40);\n"
+        '        dlg.SetTitle("选择文件夹");\n'
+        "        if (!string.IsNullOrEmpty(initialDir) && System.IO.Directory.Exists(initialDir)) {\n"
+        "            Guid g = typeof(IShellItem).GUID;\n"
+        "            IShellItem folder;\n"
+        "            if (SHCreateItemFromParsingName(initialDir, IntPtr.Zero, ref g, out folder) == 0 && folder != null) {\n"
+        "                dlg.SetFolder(folder);\n"
+        "            }\n"
+        "        }\n"
+        "        if (dlg.Show(IntPtr.Zero) == 0) {\n"
+        "            IShellItem item;\n"
+        "            dlg.GetResult(out item);\n"
+        "            string path;\n"
+        "            item.GetDisplayName(0x80058000, out path);\n"
+        '            return path ?? "";\n'
+        "        }\n"
+        '        return "";\n'
+        "    }\n"
+        "}\n"
+        "'@\n"
+        "Add-Type -TypeDefinition $cs -ErrorAction Stop;\n"
+        f"[Console]::Out.Write([ModernFolderPicker]::Pick('{initial}'))"
     )
     try:
         proc = await run_in_threadpool(
@@ -332,7 +385,7 @@ async def api_pick_folder():
         )
         raw = proc.stdout or b""
         path = raw.decode("utf-8", "replace").strip().lstrip("\ufeff")
-        if "\ufffd" in path:  # 旧系统上仍可能按 ANSI 输出，退回 GBK 再解一次
+        if "\ufffd" in path:
             path = raw.decode("gbk", "ignore").strip()
         return {"path": path}
     except Exception as error:  # noqa: BLE001
@@ -664,17 +717,123 @@ def api_get_lyrics(sid: str):
     if not lyrics.exists():
         return {"lrc": "", "translation": translation, "source": None}
     text = lyrics.read_text(encoding="utf-8", errors="replace")
+    has_word = bool(re.search(r"<\s*\d{1,3}:\d{2}", text))
+    prefs = preferences()
+    custom_dir = Path(prefs.lyrics_dir) if prefs.lyrics_dir else None
     source = None
-    local = find_local_lyrics(meta.get("title", ""), meta.get("artist", ""))
-    try:
-        if local and local.is_file() and local.read_bytes() == lyrics.read_bytes():
-            source = {
-                "kind": "local", "name": local.name, "path": str(local),
-                "word": bool(re.search(r"<\s*\d{1,3}:\d{2}", text)),
-            }
-    except OSError:
-        source = None
+    local = find_local_lyrics(meta.get("title", ""), meta.get("artist", ""), lyrics_dir=custom_dir)
+    if meta.get("lyrics_source_name"):
+        source = {"kind": "local", "name": meta["lyrics_source_name"], "word": has_word}
+    else:
+        try:
+            if local and local.is_file() and local.read_bytes() == lyrics.read_bytes():
+                source = {
+                    "kind": "local", "name": local.name, "path": str(local),
+                    "word": has_word,
+                }
+        except OSError:
+            source = None
+    if source is None and text.strip():
+        source = {"kind": "saved", "name": "已保存歌词", "word": has_word}
     return {"lrc": text, "translation": translation, "source": source}
+
+
+def _local_lyrics_roots() -> List[Path]:
+    prefs = preferences()
+    roots: List[Path] = []
+    for raw in (prefs.lyrics_dir, str(LYRICS_LIBRARY), prefs.audio_dir, str(MUSIC_AUDIO)):
+        if not raw:
+            continue
+        p = Path(raw)
+        if p.is_dir() and p not in roots:
+            roots.append(p)
+    return roots
+
+
+@app.get("/api/lyrics/local")
+def api_local_lyrics_list(q: str = ""):
+    """列出本地歌词目录中的 .lrc 文件供用户手动搜索和选用。"""
+    query = q.strip().lower()
+    tokens = [tok for tok in re.split(r"\s+", query) if tok]
+    results: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    roots = _local_lyrics_roots()
+    for root in roots:
+        try:
+            entries = sorted(root.rglob("*.lrc"), key=lambda p: p.name.lower())
+        except OSError:
+            continue
+        for item in entries:
+            low = item.name.lower()
+            if low.endswith((".trans.lrc", "_tr.lrc", ".tr.lrc", "-tr.lrc")):
+                continue
+            key = str(item.resolve()).lower()
+            if key in seen:
+                continue
+            if tokens and not all(tok in low for tok in tokens):
+                continue
+            seen.add(key)
+            try:
+                head = item.read_text(encoding="utf-8", errors="replace")[:600]
+            except OSError:
+                continue
+            has_word = bool(re.search(r"<\s*\d{1,3}:\d{2}", head))
+            preview_lines = [
+                re.sub(r"\[[^\]]*\]|<[^>]*>", "", ln).strip()
+                for ln in head.splitlines()
+                if not re.match(r"^\[(ti|ar|al|by|offset):", ln.strip(), re.I)
+            ]
+            preview = " / ".join([ln for ln in preview_lines if ln][:2])[:100]
+            results.append({
+                "name": item.name,
+                "stem": item.stem,
+                "path": str(item),
+                "word": has_word,
+                "preview": preview,
+            })
+            if len(results) >= 40:
+                return {"results": results, "dirs": [str(r) for r in roots]}
+    return {"results": results, "dirs": [str(r) for r in roots]}
+
+
+@app.post("/api/songs/{sid}/lyrics/local")
+def api_apply_local_lyrics(sid: str, payload: Dict[str, Any]):
+    """将本地歌词库里选中的 .lrc（及同名译文）绑定到指定曲目。"""
+    raw_path = str(payload.get("path") or "").strip()
+    if not raw_path:
+        raise HTTPException(400, "未指定歌词文件")
+    target = Path(raw_path)
+    if not target.is_file() or target.suffix.lower() != ".lrc":
+        raise HTTPException(404, "本地歌词文件不存在")
+    # 安全校验：确保文件位于允许的本地歌词/音频目录内
+    resolved = target.resolve()
+    if not any(resolved.is_relative_to(r.resolve()) for r in _local_lyrics_roots()):
+        raise HTTPException(403, "只能选用已配置的本地歌词目录中的文件")
+    text = target.read_text(encoding="utf-8", errors="replace")
+    if len(text) > 1_000_000:
+        raise HTTPException(400, "歌词文件过大")
+    with SONG_LOCK:
+        meta = read_meta(sid)
+        lrc_path, trans_path = lyrics_paths(sid)
+        tmp = lrc_path.with_suffix(".new.lrc")
+        tmp.write_text(text, encoding="utf-8")
+        tmp.replace(lrc_path)
+        # 顺手检查同目录下是否有同名译文（.trans.lrc / _tr.lrc）
+        trans_found = None
+        for suffix in (".trans.lrc", "_tr.lrc", ".tr.lrc", "-tr.lrc"):
+            cand = target.with_name(target.stem + suffix)
+            if cand.is_file():
+                trans_found = cand
+                break
+        if trans_found:
+            t_tmp = trans_path.with_suffix(".new.lrc")
+            t_tmp.write_text(trans_found.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+            t_tmp.replace(trans_path)
+        meta["has_lyrics"] = True
+        meta["lyrics_source_name"] = target.name
+        write_meta(sid, meta)
+        INDEX.touch_song(meta)
+    return {"ok": True, "name": target.name}
 
 
 @app.post("/api/songs/{sid}/lyrics")
