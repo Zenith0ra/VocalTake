@@ -44,9 +44,9 @@ UV_URL = os.environ.get(
 )
 
 TORCH_VERSION = "2.11.0"
-# 首次安装大约要下载这么多字节，用来估算进度条（CPU 约 160 MB；CUDA 12.8 约 2.75 GB）。
-EXPECTED_BYTES = 160 * 1024 * 1024
-EXPECTED_CUDA_BYTES = int(2.75 * 1024 * 1024 * 1024)
+# 首次安装期间 uv 缓存（含压缩包 + 解压镜像）大约落盘字节数（CPU 约 380 MB；CUDA 12.8 约 4.4 GB）。
+EXPECTED_BYTES = 380 * 1024 * 1024
+EXPECTED_CUDA_BYTES = int(4.4 * 1024 * 1024 * 1024)
 
 STATE: Dict[str, object] = {
     "running": False,
@@ -243,7 +243,7 @@ def _watch_dir_progress(
             _update(
                 pct=min(99, int(round(pct))),
                 stage=stage,
-                downloaded=live,
+                downloaded=min(live, exp),
                 total=exp,
                 speed=speed,
             )

@@ -2035,9 +2035,10 @@
         const pct = Math.round(VT.sep.pct || 0);
         const dl = Number(VT.sep.downloaded) || 0;
         const tot = Number(VT.sep.total) || 0;
+        const shownDl = tot > 0 ? Math.min(dl, tot) : dl;
         $('#instSt', w).textContent = VT.sep.stage || '准备中…';
-        $('#instDl', w).textContent = dl > 0
-          ? (tot > 0 ? `${fmtBytes(dl)} / ${fmtBytes(tot)} · ${pct}%` : `${fmtBytes(dl)} · ${pct}%`)
+        $('#instDl', w).textContent = shownDl > 0
+          ? (tot > 0 ? `${fmtBytes(shownDl)} / ${fmtBytes(tot)} · ${pct}%` : `${fmtBytes(shownDl)} · ${pct}%`)
           : `${pct}%`;
         $('#instBar', w).style.setProperty('--p', pct + '%');
       }
