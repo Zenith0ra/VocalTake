@@ -35,6 +35,7 @@ from .config import (
 RUNTIME = ROOT / "runtime"
 VENV = RUNTIME / "venv"
 PY_INSTALL_DIR = RUNTIME / "_python"
+UV_CACHE = RUNTIME / "_uv_cache"
 MARKER = RUNTIME / ".demucs-ready"
 
 UV_URL = os.environ.get(
@@ -43,8 +44,9 @@ UV_URL = os.environ.get(
 )
 
 TORCH_VERSION = "2.11.0"
-# 首次安装大约要下载这么多字节，用来估算进度条（torch 109 MB + 其它依赖）。
-EXPECTED_BYTES = 135 * 1024 * 1024
+# 首次安装大约要下载这么多字节，用来估算进度条（CPU 约 160 MB；CUDA 12.8 约 2.75 GB）。
+EXPECTED_BYTES = 160 * 1024 * 1024
+EXPECTED_CUDA_BYTES = int(2.75 * 1024 * 1024 * 1024)
 
 STATE: Dict[str, object] = {
     "running": False,
@@ -54,6 +56,8 @@ STATE: Dict[str, object] = {
     "done": False,
     "started": 0.0,
     "downloaded": 0,
+    "total": 0,
+    "speed": 0,
 }
 _LOCK = threading.Lock()
 _THREAD: Optional[threading.Thread] = None
@@ -177,24 +181,108 @@ def _has_nvidia_gpu() -> bool:
         return False
 
 
+def _fast_dir_bytes(path: Path) -> int:
+    """快速统计目录字节数（用 os.scandir，比 Path.rglob 快得多）。"""
+    if not path.exists():
+        return 0
+    total = 0
+    stack = [str(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        else:
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def _watch_dir_progress(
+    stop: threading.Event,
+    watch_dir: Path,
+    base_pct: float,
+    span_pct: float,
+    expected_ref: List[int],
+    done_ref: List[int],
+    label_ref: List[str],
+    base_bytes: int = 0,
+) -> threading.Thread:
+    """每 0.5 秒统计独立 uv 缓存目录实际落盘字节数，驱动平滑进度与实时网速。"""
+    def loop() -> None:
+        samples: List[tuple[float, int]] = []
+        last_pct = base_pct
+        while not stop.wait(0.5):
+            if _CANCEL.is_set():
+                return
+            disk = max(0, _fast_dir_bytes(watch_dir) - base_bytes)
+            live = max(done_ref[0], disk)
+            exp = max(1, expected_ref[0])
+            ratio = min(0.98, live / exp)
+            pct = max(last_pct, base_pct + span_pct * ratio)
+            last_pct = pct
+
+            now = time.monotonic()
+            samples.append((now, live))
+            while len(samples) > 2 and now - samples[0][0] > 3.0:
+                samples.pop(0)
+            speed = 0
+            if len(samples) >= 2:
+                dt = samples[-1][0] - samples[0][0]
+                if dt >= 0.4:
+                    speed = max(0, int((samples[-1][1] - samples[0][1]) / dt))
+
+            lbl = label_ref[0] or "正在下载组件"
+            stage = f"{lbl} · {human_bytes(speed)}/s" if speed > 1024 else lbl
+            _update(
+                pct=min(99, int(round(pct))),
+                stage=stage,
+                downloaded=live,
+                total=exp,
+                speed=speed,
+            )
+
+    t = threading.Thread(target=loop, name="provision-watch", daemon=True)
+    t.start()
+    return t
+
+
 def _worker(mirror: Optional[str]) -> None:
     env = dict(os.environ)
     env["UV_PYTHON_INSTALL_DIR"] = str(PY_INSTALL_DIR)
+    env["UV_CACHE_DIR"] = str(UV_CACHE)
     env["UV_NO_PROGRESS"] = "1"
     env["PYTHONUTF8"] = "1"
     try:
         RUNTIME.mkdir(parents=True, exist_ok=True)
+        if UV_CACHE.exists():
+            shutil.rmtree(UV_CACHE, ignore_errors=True)
+        UV_CACHE.mkdir(parents=True, exist_ok=True)
         uv = _uv()
         use_cuda = _has_nvidia_gpu()
 
-        _progress(6, "准备 Python 运行环境")
-        code = _stream(_spawn([uv, "python", "install", "3.12"], env), lambda line: None)
+        _progress(4, "准备 Python 3.12 运行环境")
+        py_stop = threading.Event()
+        py_watch = _watch_dir_progress(
+            py_stop, PY_INSTALL_DIR, 4, 7, [35 * 1024 * 1024], [0], ["正在下载 Python 3.12"], _fast_dir_bytes(PY_INSTALL_DIR)
+        )
+        try:
+            code = _stream(_spawn([uv, "python", "install", "3.12"], env), lambda line: None)
+        finally:
+            py_stop.set()
+            py_watch.join(timeout=2)
         if code != 0:
             raise RuntimeError("下载 Python 运行环境失败，请检查网络后重试")
         if _CANCEL.is_set():
             raise RuntimeError("已取消")
 
-        _progress(12, "创建运行环境")
+        _progress(12, "创建独立运行环境")
         if VENV.exists():
             shutil.rmtree(VENV, ignore_errors=True)
         code = _stream(
@@ -208,58 +296,76 @@ def _worker(mirror: Optional[str]) -> None:
             raise RuntimeError("已取消")
 
         # 检测到 NVIDIA 显卡时优先安装 CUDA 12.8 版 PyTorch（支持 RTX 50/40/30 系列），否则安装 CPU 版
-        expected = 2400 * 1024 * 1024 if use_cuda else EXPECTED_BYTES
-        seen: set[str] = set()
-        downloaded = [0]
+        expected_ref = [EXPECTED_CUDA_BYTES if use_cuda else EXPECTED_BYTES]
+        announced_bytes = [0]
+        seen_ann: set[str] = set()
+        seen_done: set[str] = set()
+        downloaded_ref = [0]
+        label_ref = ["正在下载 CUDA 版 PyTorch" if use_cuda else "正在下载 PyTorch 与 Demucs"]
+        _update(total=expected_ref[0], downloaded=0, speed=0)
 
         def on_line(line: str) -> None:
             match = _SIZE_RE.search(line)
             if "Downloading " in line:
-                pkg = line.split("Downloading ", 1)[-1].strip()[:50]
-                _update(stage=f"正在下载 {pkg}…")
+                pkg = line.split("Downloading ", 1)[-1].strip()[:44]
+                label_ref[0] = f"正在下载 {pkg}"
+                if match and pkg not in seen_ann:
+                    seen_ann.add(pkg)
+                    announced_bytes[0] += int(float(match.group(1)) * _UNITS[match.group(2)])
+                    if announced_bytes[0] > expected_ref[0]:
+                        expected_ref[0] = announced_bytes[0]
                 return
             if match and "Downloaded " in line:
                 key = line.split("Downloaded ", 1)[-1].strip()[:60]
-                if key not in seen:
-                    seen.add(key)
-                    downloaded[0] += int(float(match.group(1)) * _UNITS[match.group(2)])
-                    pct = 15 + 75 * min(1.0, downloaded[0] / expected)
-                    _progress(pct, f"已下载 {human_bytes(downloaded[0])}", downloaded[0])
+                if key not in seen_done:
+                    seen_done.add(key)
+                    downloaded_ref[0] += int(float(match.group(1)) * _UNITS[match.group(2)])
                 return
             if line.startswith("Installed ") or line.startswith("Prepared "):
-                _progress(92, "正在解压并安装组件…")
+                label_ref[0] = "正在解压并安装组件…"
+
+        def run_pip_watched(cmd: List[str], base_pct: float, span_pct: float, phase_label: str) -> int:
+            label_ref[0] = phase_label
+            stop = threading.Event()
+            watcher = _watch_dir_progress(stop, UV_CACHE, base_pct, span_pct, expected_ref, downloaded_ref, label_ref)
+            try:
+                return _stream(_spawn(cmd, env), on_line)
+            finally:
+                stop.set()
+                watcher.join(timeout=2)
 
         if use_cuda:
-            _progress(15, "检测到 NVIDIA GPU，下载 CUDA 版 PyTorch")
+            _progress(15, "检测到 NVIDIA GPU，开始下载 CUDA 版 PyTorch")
             torch_cmd = [
                 uv, "pip", "install", "--python", python,
                 f"torch=={TORCH_VERSION}", f"torchaudio=={TORCH_VERSION}",
                 "--index-url", "https://download.pytorch.org/whl/cu128",
             ]
-            code = _stream(_spawn(torch_cmd, env), on_line)
+            code = run_pip_watched(torch_cmd, 15, 67, "正在下载 CUDA 版 PyTorch")
             if _CANCEL.is_set():
                 raise RuntimeError("已取消")
             if code != 0:
                 raise RuntimeError("安装 CUDA 版 PyTorch 失败，请检查网络后重试")
-            _progress(86, "安装 Demucs 伴奏分离组件")
+            _progress(83, "安装 Demucs 伴奏分离组件")
             demucs_cmd = [uv, "pip", "install", "--python", python, "demucs", "numpy"]
             if mirror:
                 demucs_cmd += ["--index-url", mirror]
-            code = _stream(_spawn(demucs_cmd, env), on_line)
+            code = run_pip_watched(demucs_cmd, 83, 10, "正在下载 Demucs 伴奏分离组件")
         else:
             packages = [f"torch=={TORCH_VERSION}", f"torchaudio=={TORCH_VERSION}", "demucs", "numpy"]
             command = [uv, "pip", "install", "--python", python, *packages]
             if mirror:
                 command += ["--index-url", mirror]
-            _progress(15, "下载 PyTorch 与 Demucs")
-            code = _stream(_spawn(command, env), on_line)
+            _progress(15, "开始下载 PyTorch 与 Demucs")
+            code = run_pip_watched(command, 15, 78, "正在下载 PyTorch 与 Demucs")
 
         if _CANCEL.is_set():
             raise RuntimeError("已取消")
         if code != 0:
             raise RuntimeError("安装 PyTorch / Demucs 失败，请检查网络后重试")
 
-        _progress(96, "检查安装结果")
+        _progress(95, "清理临时下载缓存并验证环境…")
+        shutil.rmtree(UV_CACHE, ignore_errors=True)
         probe = subprocess.run(
             [python, "-c", "import torch, demucs; print(torch.__version__, 'cuda=' + str(torch.cuda.is_available()))"],
             stdout=subprocess.PIPE,
@@ -277,14 +383,16 @@ def _worker(mirror: Optional[str]) -> None:
             detect_gpu()
         except Exception:  # noqa: BLE001
             pass
-        _update(pct=100, stage="分离环境已就绪", done=True, running=False)
+        _update(pct=100, stage="分离环境已就绪", done=True, running=False, speed=0)
         LOG.info("伴奏分离环境安装完成：%s (%s)", python, probe.stdout.decode("utf-8", "replace").strip())
     except Exception as error:  # noqa: BLE001 - 任何失败都要显示给用户
         cancelled = _CANCEL.is_set() or "已取消" in str(error)
         LOG.warning("安装分离环境失败：%s", error)
+        shutil.rmtree(UV_CACHE, ignore_errors=True)
         _update(
             running=False,
             done=False,
+            speed=0,
             error="已取消" if cancelled else str(error),
             stage="已取消" if cancelled else "安装失败",
             pct=0 if cancelled else STATE.get("pct", 0),
@@ -322,7 +430,7 @@ def start(mirror: Optional[str] = None) -> Dict[str, object]:
         if STATE["running"]:
             return status()
         STATE.update({"running": True, "pct": 0, "stage": "准备中", "error": None, "done": False,
-                      "started": time.time(), "downloaded": 0})
+                      "started": time.time(), "downloaded": 0, "total": 0, "speed": 0})
     _CANCEL.clear()
     _THREAD = threading.Thread(target=_worker, args=(mirror,), name="provision", daemon=True)
     _THREAD.start()

@@ -2034,8 +2034,11 @@
         const w = activeInstallModal.wrap;
         const pct = Math.round(VT.sep.pct || 0);
         const dl = Number(VT.sep.downloaded) || 0;
+        const tot = Number(VT.sep.total) || 0;
         $('#instSt', w).textContent = VT.sep.stage || '准备中…';
-        $('#instDl', w).textContent = dl > 0 ? `${fmtBytes(dl)} · ${pct}%` : `${pct}%`;
+        $('#instDl', w).textContent = dl > 0
+          ? (tot > 0 ? `${fmtBytes(dl)} / ${fmtBytes(tot)} · ${pct}%` : `${fmtBytes(dl)} · ${pct}%`)
+          : `${pct}%`;
         $('#instBar', w).style.setProperty('--p', pct + '%');
       }
 
