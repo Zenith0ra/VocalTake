@@ -1947,10 +1947,10 @@
 
       /* ================= 弹窗系统 ================= */
       let modalStack = [];
-      function showModal({ en, title, body, foot = '', danger = false, wide = false, onClose }) {
+      function showModal({ en, title, body, foot = '', danger = false, wide = false, fixedH = false, onClose }) {
         const wrap = document.createElement('div');
         wrap.className = 'mdl-wrap';
-        wrap.innerHTML = `<div class="mdl${danger ? ' danger' : ''}${wide ? ' wide' : ''}" role="dialog" aria-modal="true">
+        wrap.innerHTML = `<div class="mdl${danger ? ' danger' : ''}${wide ? ' wide' : ''}${fixedH ? ' fixed-h' : ''}" role="dialog" aria-modal="true">
           <div class="mdl-h"><div class="t"><span class="en">${VT.esc(en)}</span><h3>${VT.esc(title)}</h3></div><button class="x" aria-label="关闭">${ICO.x}</button></div>
           <div class="mdl-b">${body}</div>
           ${foot ? `<div class="mdl-f">${foot}</div>` : ''}
@@ -2087,7 +2087,7 @@
       function openLyricsSearchModal(song) {
         let tab = 'local';
         const m = showModal({
-          en: 'LYRICS LIBRARY', title: `歌词库 · 《${song.title}》`, wide: true,
+          en: 'LYRICS LIBRARY', title: `歌词库 · 《${song.title}》`, wide: true, fixedH: true,
           body: `<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap">
               <div class="seg" id="lsTab">
                 <button class="on" data-t="local">本地歌词库</button>

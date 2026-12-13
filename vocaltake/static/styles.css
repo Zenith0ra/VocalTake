@@ -683,6 +683,8 @@ body[data-theme=light] #modals .mdl-wrap{background:rgba(40,25,80,.32)}
 .mdl{width:min(520px,94vw);max-height:88vh;overflow:auto;background:var(--bg2);position:relative;animation:mdlin .32s cubic-bezier(.2,.8,.2,1);
   clip-path:polygon(20px 0,100% 0,100% calc(100% - 20px),calc(100% - 20px) 100%,0 100%,0 20px)}
 .mdl.wide{width:min(720px,94vw)}
+.mdl.fixed-h{height:min(560px,80vh);display:flex;flex-direction:column;overflow:hidden}
+.mdl.fixed-h .mdl-b{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
 @keyframes mdlin{from{transform:translateY(16px) skewX(-3deg);opacity:0}}
 .mdl::before{content:"";position:absolute;left:0;top:0;right:0;height:4px;background:linear-gradient(90deg,var(--pl),transparent 70%)}
 .mdl.danger::before{background:linear-gradient(90deg,var(--danger),transparent 70%)}
@@ -706,7 +708,7 @@ body[data-theme=light] #modals .mdl-wrap{background:rgba(40,25,80,.32)}
 .opt b em{font-family:var(--f-disp);font-weight:900;font-size:11px;color:var(--pl-ink);margin-left:6px;letter-spacing:1px}
 .opt span{font-size:12.5px;color:var(--sub);line-height:1.6}
 .opt strong{color:var(--text)}
-.ls-res{display:flex;flex-direction:column;gap:8px;margin-top:12px;min-height:60px}
+.ls-res{display:flex;flex-direction:column;gap:8px;margin-top:12px;flex:1;min-height:0;overflow-y:auto;padding-right:4px}
 .ls-item{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;padding:10px 14px;background:var(--panel2);align-items:center;clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%)}
 .ls-item b{font-size:14px}
 .ls-item small{color:var(--mute);font-weight:700}
