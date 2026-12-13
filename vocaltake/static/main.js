@@ -55,7 +55,7 @@
 </div>
 
 <div id="shell" hidden>
-  <div class="st" id="shDrag"><b>VOCALTAKE</b><span>Penlight Stage · 纯本地 Karaoke 工作台</span></div>
+  <div class="st" id="shDrag"><b>VOCALTAKE</b></div>
   <button id="shMin" title="最小化"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 6h8"/></svg></button>
   <button id="shMax" title="最大化"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="8" height="8"/></svg></button>
   <button id="shCls" class="cls" title="关闭"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg></button>
@@ -105,7 +105,7 @@
     <div class="sel-head">
       <div class="pt">
         <span class="en">SELECT</span>
-        <span class="jp">ソングセレクト · 曲库与舞台选歌</span>
+        <span class="jp">选歌</span>
       </div>
       <div class="seg" id="selModeSeg">
         <button class="on" data-sm="stage"><b>STAGE</b>舞台轮播</button>
@@ -166,7 +166,7 @@
     <div class="bigword" aria-hidden="true">QUEUE</div>
     <div class="pt">
       <span class="en">QUEUE</span>
-      <span class="jp">セットリスト · 点歌台队列</span>
+      <span class="jp">点歌台</span>
       <div class="sp"></div>
       <button class="btn sm" id="qGoSel">去曲库点歌</button>
       <button class="btn sm dgr" id="qClear">清空点歌台</button>
@@ -217,7 +217,7 @@
     <div class="bigword" aria-hidden="true">CONFIG</div>
     <div class="pt">
       <span class="en">CONFIG</span>
-      <span class="jp">ステージ設定 · 外观、音频与本地服务</span>
+      <span class="jp">设置</span>
     </div>
     <div class="cfg" id="cfgGrid"></div>
   </section>
@@ -583,8 +583,7 @@
             <button class="btn" id="carQueue">${ICO.plus}<span>加入点歌台</span></button>
             ${!cur.has_stems && !job ? `<button class="btn" id="carSep" ${locked ? 'disabled' : ''}>${ICO.sep}<span>分离伴奏</span></button>` : ''}
             <button class="btn ic" id="carEdit" title="编辑曲目信息">${ICO.edit}</button>
-          </div>
-          <div class="sel-tip">点击左右封面切换 · 点击居中封面播放 · <kbd>Ctrl+K</kbd> 搜索全部曲库</div>`;
+          </div>`;
         $('#carSing').onclick = () => { if (!isCur) P.load(cur.id, true); goPage('live'); };
         $('#carPlay').onclick = () => { if (isCur) P.toggle(); else P.load(cur.id, true); };
         $('#carQueue').onclick = () => VT.queue.add(cur.id);
@@ -900,7 +899,7 @@
         let pills = '';
         if (P.loading) pills += '<div class="pill"><span class="spin"></span>正在切换音轨 / 变调…</div>';
         if (R.punch && R.busy) pills += `<div class="pill pl">片段重录区段 ${VT.fmt(R.punch.start)} — ${VT.fmt(R.punch.end)}</div>`;
-        if (R.state === 'recording') pills += '<div class="pill">录音中 · 请佩戴耳机，避免伴奏漏入麦克风</div>';
+        if (R.state === 'recording') pills += '<div class="pill">录音中</div>';
         let card = '';
         if (!s) {
           card = `<div class="ovl-card"><span class="en">READY FOR STAGE</span><p>${VT.songs.length ? '还没有选择曲目，去选歌台挑一首吧' : '曲库里还没有歌曲，先导入几首喜欢的歌吧'}</p><div style="display:flex;gap:8px;margin-top:4px">${VT.songs.length ? '<button class="btn pri" id="ovlGoSel">去选歌</button>' : ''}<button class="btn ${VT.songs.length ? '' : 'pri'}" id="ovlImport">导入歌曲</button></div></div>`;
@@ -938,7 +937,7 @@
 
         let recMain = '';
         if (R.state === 'idle') {
-          recMain = `<button class="recbtn" id="btnRec" ${!s ? 'disabled' : ''}>${ICO.mic}<span>START REC</span><small>从当前位置开录</small></button>`;
+          recMain = `<button class="recbtn" id="btnRec" ${!s ? 'disabled' : ''}>${ICO.mic}<span>START REC</span></button>`;
         } else if (R.state === 'recording') {
           recMain = `<button class="recbtn stop" id="btnStop"><i></i><span>STOP REC</span><small id="recElap">${VT.fmt(R.elapsed)}</small></button>`;
         } else if (R.state === 'countdown') {
@@ -959,7 +958,7 @@
 
         con.innerHTML = `
           <div class="pnl">
-            <div class="ph"><span class="en">RECORDER</span><span class="zh">录音与应援棒电平</span></div>
+            <div class="ph"><span class="en">RECORDER</span><span class="zh">录音</span></div>
             ${recMain}
             <div class="row2">
               <button class="btn sm" id="btnRecStart" ${!s || locked ? 'disabled' : ''}>从头录制</button>
@@ -969,7 +968,7 @@
             <div class="kv">
               <label>麦克风</label>
               <select class="inp sm" id="micSel" style="flex:1" ${locked ? 'disabled' : ''}>
-                ${!R.mic ? '<option value="">未连接（开录时自动连接）</option>' : ''}
+                ${!R.mic ? '<option value="">未连接麦克风</option>' : ''}
                 ${R.devices.map((d) => `<option value="${VT.esc(d)}" ${R.mic === d ? 'selected' : ''}>${VT.esc(d)}</option>`).join('')}
               </select>
             </div>
@@ -978,17 +977,16 @@
               <div class="sp"></div>
               ${!R.mic ? `<button class="btn xs" id="btnConnMic" ${locked ? 'disabled' : ''}>连接麦克风</button>` : '<span class="note">已就绪</span>'}
             </div>
-            <div class="note" style="margin-top:6px">🎧 录音时请戴耳机，防止伴奏串入干声。</div>
           </div>
 
           <div class="pnl">
-            <div class="ph"><span class="en">MIXER &amp; KEY</span><span class="zh">双轨伴唱与升降调</span></div>
+            <div class="ph"><span class="en">MIXER &amp; KEY</span><span class="zh">音轨与变调</span></div>
             <div class="seg" style="width:100%;justify-content:space-between" id="stemSeg">
               <button class="${P.stem === 'original' ? 'on' : ''}" data-st="original" ${swapDis ? 'disabled' : ''}>原唱</button>
               <button class="${P.stem === 'accompaniment' ? 'on' : ''}" data-st="accompaniment" ${swapDis || !hasStems ? 'disabled' : ''}>伴奏</button>
               <button class="${P.stem === 'vocals' ? 'on' : ''}" data-st="vocals" ${swapDis || !hasStems ? 'disabled' : ''}>纯人声</button>
             </div>
-            ${s && !hasStems ? `<div class="hint warn" style="margin-top:8px">${ICO.warn}<div>当前曲目尚未分离伴奏，人声叠唱推子暂不可用。<button class="btn xs pri" id="liveSepBtn" style="margin-top:5px" ${locked || VT.jobs.of(s.id) ? 'disabled' : ''}>${VT.jobs.of(s.id) ? '分离进行中…' : '立即分离伴奏'}</button></div></div>` : ''}
+            ${s && !hasStems ? `<div class="hint warn" style="margin-top:8px">${ICO.warn}<div>当前曲目尚未分离伴奏，人声推子暂不可用。<button class="btn xs pri" id="liveSepBtn" style="margin-top:5px" ${locked || VT.jobs.of(s.id) ? 'disabled' : ''}>${VT.jobs.of(s.id) ? '分离进行中…' : '立即分离伴奏'}</button></div></div>` : ''}
             <div class="fd" style="margin-top:10px">
               <label>伴奏<small>INST</small></label>
               <input class="rng" id="fdInst" type="range" min="0" max="100" value="${Math.round(P.inst * 100)}" ${!s ? 'disabled' : ''}>
@@ -999,7 +997,6 @@
               <input class="rng" id="fdVoc" type="range" min="0" max="100" value="${Math.round(P.voc * 100)}" ${!s || !hasStems ? 'disabled' : ''}>
               <span class="v" id="fdVocV">${Math.round(P.voc * 100)}%</span>
             </div>
-            <div class="note">人声推子是把原唱轻声叠回来跟唱（默认 0% = 纯伴奏）。</div>
             <div class="kv">
               <label>升降调</label>
               <div class="keyc">
@@ -1012,7 +1009,7 @@
           </div>
 
           <div class="pnl">
-            <div class="ph"><span class="en">A-B LOOP</span><span class="zh">段落循环与重录选区</span></div>
+            <div class="ph"><span class="en">A-B LOOP</span><span class="zh">A-B 循环</span></div>
             <div class="ab-st">${abText}</div>
             <div class="row2">
               <button class="btn sm" id="abA" ${!s || locked ? 'disabled' : ''}>设 A 点</button>
@@ -1025,7 +1022,7 @@
           </div>
 
           <div class="pnl">
-            <div class="ph"><span class="en">LYRICS OFFSET</span><span class="zh">歌词时间微调</span><div class="sp"></div>${s && offMs ? '<button class="btn xs" id="offZero">归零</button>' : ''}</div>
+            <div class="ph"><span class="en">LYRICS OFFSET</span><span class="zh">歌词偏移</span><div class="sp"></div>${s && offMs ? '<button class="btn xs" id="offZero">归零</button>' : ''}</div>
             <div class="offc">
               <div style="display:flex;gap:4px">
                 <button class="btn xs" data-off="-1000" ${!s ? 'disabled' : ''}>-1s</button>
@@ -1036,7 +1033,6 @@
                 <button class="btn xs" data-off="100" ${!s ? 'disabled' : ''}>+0.1s</button>
                 <button class="btn xs" data-off="1000" ${!s ? 'disabled' : ''}>+1s</button>
               </div>
-              <small>歌词慢了点 +，快了点 −（与顶部偏移同步，±10s）</small>
             </div>
           </div>`;
 
@@ -1280,7 +1276,7 @@
         }
         wbMountedKey = '';
         const takes = VT.allTakes();
-        let html = `<div class="pt"><span class="en">REPLAY</span><span class="jp">レコーディング · 录音作品列表</span></div>`;
+        let html = `<div class="pt"><span class="en">REPLAY</span><span class="jp">作品</span></div>`;
         if (!takes.length) {
           html += `<div class="empty">${ICO.penArt}<div class="en">NO RECORDINGS YET</div><p>还没有录音作品，去演唱页录一首留下今晚的声音吧</p><button class="btn pri" id="rpGoLive">前往演唱舞台</button></div>`;
           wrap.innerHTML = html;
@@ -1352,7 +1348,6 @@
                 <button class="${ui.wbView === 'mix' ? 'on' : ''}" data-wv="mix"><b>MIX</b>实时混音</button>
                 <button class="${ui.wbView === 'lanes' ? 'on' : ''}" data-wv="lanes"><b>COMPARE</b>双轨对比</button>
               </div>
-              <span class="note">作品台使用独立双轨试听播放，不影响底部全局播放器。</span>
             </div>
 
             <div class="pnl wb-trans">
@@ -1365,11 +1360,11 @@
             ${ui.wbView === 'mix' ? `
               <div class="wb-mix">
                 <div class="pnl wave">
-                  <div class="ph"><span class="en">DRY VOCAL WAVE</span><span class="zh">我的干声波形（点击跳转试听）</span></div>
+                  <div class="ph"><span class="en">DRY VOCAL WAVE</span><span class="zh">干声波形</span></div>
                   <div class="wv-box" id="wbWaveBox"><canvas id="wbWave"></canvas><div class="cur" id="wbWaveCur"></div></div>
                 </div>
                 <div class="pnl">
-                  <div class="ph"><span class="en">REALTIME GAIN</span><span class="zh">实时混音推子（0–150%，免重载）</span></div>
+                  <div class="ph"><span class="en">REALTIME GAIN</span><span class="zh">混音增益</span></div>
                   <div class="wb-fd">
                     <label>伴奏增益<small>INST GAIN</small></label>
                     <input class="rng" id="wbInst" type="range" min="0" max="150" value="${ui.wbInstGain}">
@@ -1382,13 +1377,12 @@
                   </div>
                 </div>
                 <div class="pnl">
-                  <div class="ph"><span class="en">VOCAL START</span><span class="zh">人声起点（秒，精确到毫秒）</span></div>
+                  <div class="ph"><span class="en">VOCAL START</span><span class="zh">人声起点</span></div>
                   <div class="numrow">
                     <input class="inp sm" id="wbOffset" type="number" step="0.001" value="${(take.offset || 0).toFixed(3)}">
                     <span>秒</span>
                     <button class="btn xs" id="wbOffReset">重置为 0</button>
                   </div>
-                  <div class="note">调整人声起点会直接修改 <b>offset</b>，并与双轨对比视图实时同步。</div>
                 </div>
               </div>
             ` : `
@@ -1419,7 +1413,7 @@
               </div>
               <div class="wb-lanes-g">
                 <div class="pnl">
-                  <div class="ph"><span class="en">ALIGNMENT NUDGE</span><span class="zh">对齐微调（±2000ms）</span><div class="sp"></div><button class="btn xs" id="nudgeZero">归零</button></div>
+                  <div class="ph"><span class="en">ALIGNMENT NUDGE</span><span class="zh">对齐微调</span><div class="sp"></div><button class="btn xs" id="nudgeZero">归零</button></div>
                   <div class="nudge">
                     <button class="btn xs" data-nd="-50">-50ms</button>
                     <button class="btn xs" data-nd="-10">-10ms</button>
@@ -1431,7 +1425,7 @@
                   <div class="formula" id="wbFormula"></div>
                 </div>
                 <div class="pnl">
-                  <div class="ph"><span class="en">TRACK STATUS</span><span class="zh">双轨对齐诊断</span></div>
+                  <div class="ph"><span class="en">TRACK STATUS</span><span class="zh">轨道状态</span></div>
                   <div class="hints" id="wbHints"></div>
                 </div>
               </div>
@@ -1667,7 +1661,7 @@
         const modeNames = { seq: '顺序播放', one: '单曲循环', shuffle: '随机播放' };
         grid.innerHTML = `
           <div class="pnl">
-            <div class="ph"><span class="en">STAGE THEME</span><span class="zh">主题、应援色与排版</span></div>
+            <div class="ph"><span class="en">STAGE THEME</span><span class="zh">外观</span></div>
             <div class="row">
               <label>舞台主题<small>自动保存</small></label>
               <div class="ctl themes">
@@ -1705,7 +1699,7 @@
           </div>
 
           <div class="pnl">
-            <div class="ph"><span class="en">AUDIO &amp; REC</span><span class="zh">播放习惯与录音延迟补偿</span></div>
+            <div class="ph"><span class="en">AUDIO &amp; REC</span><span class="zh">播放与录音</span></div>
             <div class="row">
               <label>默认音量</label>
               <div class="ctl">
@@ -1738,7 +1732,7 @@
           </div>
 
           <div class="pnl">
-            <div class="ph"><span class="en">FOLDERS &amp; CACHE</span><span class="zh">本地目录与缓存管理</span></div>
+            <div class="ph"><span class="en">FOLDERS &amp; CACHE</span><span class="zh">目录与缓存</span></div>
             <div class="row">
               <label>音频目录</label>
               <div class="ctl">
@@ -1776,14 +1770,14 @@
           </div>
 
           <div class="pnl">
-            <div class="ph"><span class="en">SYSTEM STATUS</span><span class="zh">本地引擎状态</span></div>
+            <div class="ph"><span class="en">SYSTEM STATUS</span><span class="zh">引擎状态</span></div>
             <dl class="stt">
               <dt>GPU 加速</dt><dd><i class="okdot${st.gpu ? '' : ' no'}"></i>${!st.gpu_ready ? '正在检测 GPU…' : (st.gpu ? `${VT.esc(st.gpu_name || 'NVIDIA GPU')} · CUDA` : (st.gpu_name ? `CPU 模式（检测到 ${VT.esc(st.gpu_name)}）` : 'CPU 模式'))}</dd>
               <dt>FFmpeg</dt><dd><i class="okdot${st.ffmpeg ? '' : ' no'}"></i>${st.ffmpeg ? '已就绪' : '未检测到'}</dd>
               <dt>分离环境</dt><dd><i class="okdot${st.demucs || VT.sep.ready ? '' : ' no'}"></i>${(st.demucs || VT.sep.ready) ? (st.model_ready ? '已就绪（环境与模型均已安装）' : '运行环境已就绪（首次分离自动下载模型）') : '未安装（首次分离时下载）'}</dd>
               <dt>数据目录</dt><dd title="${VT.esc(st.root)}">${VT.esc(st.root || '—')}</dd>
             </dl>
-            <div class="ph" style="margin-top:16px"><span class="en">SHORTCUTS</span><span class="zh">全局快捷键一览</span></div>
+            <div class="ph" style="margin-top:16px"><span class="en">SHORTCUTS</span><span class="zh">快捷键</span></div>
             <div class="kbd">
               <kbd>Space</kbd><span>播放 / 暂停</span>
               <kbd>← / →</kbd><span>快退 / 快进 5 秒</span>
@@ -2122,7 +2116,7 @@
         const raw = await VT.fetchLyrics(song.id);
         const m = showModal({
           en: 'LRC EDITOR', title: `手动编辑歌词 · 《${song.title}》`, wide: true,
-          body: `<div class="note" style="margin-bottom:8px">支持标准 <b>[mm:ss.xx]</b> 逐行时间戳与 <b>&lt;mm:ss.xx&gt;</b> 逐字时间戳；留空保存将清空歌词。</div>
+          body: `<div class="note" style="margin-bottom:8px">支持 LRC 时间戳，留空保存将清空歌词。</div>
             <textarea class="inp" id="lrcTa" rows="12" style="width:100%">${VT.esc(raw.lrc || '')}</textarea>`,
           foot: '<button class="btn" id="leNo">取消</button><button class="btn pri" id="leOk">保存歌词</button>',
         });
