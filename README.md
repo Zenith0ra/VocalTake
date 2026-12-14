@@ -14,7 +14,7 @@ Vocal Take 是一款 Windows 本地 K 歌和录音软件。导入歌曲，分离
 
 ## 双击即用的 exe
 
-想省掉命令行的话，可以直接用打包好的 `VocalTake.exe`（约 130 MB，自带 Python 运行时、FFmpeg 和分离环境的下载器）：
+想省掉命令行的话，可直接前往 **[GitHub Releases](https://github.com/Zenith0ra/VocalTake/releases/latest)** 下载最新版 `VocalTake.exe`（约 130 MB，自带 Python 运行时、FFmpeg 和分离环境的下载器）：
 
 1. 双击 `VocalTake.exe`。窗口没有系统标题栏，最小化 / 最大化 / 关闭和拖动都在应用顶部那条栏上（按住顶部栏拖动就是移动窗口，双击可以最大化 / 还原，四边四角可以拖拽改变大小）。曲库、录音与日志会生成在 exe 同一层目录里，所以把 exe 放在项目根目录就能直接沿用现有的 `data/` 和 `recordings/`。
 2. 伴奏分离要 PyTorch + Demucs（装好约 600 MB），没有塞进 exe：第一次点「分离伴奏」时会弹出安装引导，点「现在安装」就自动下载便携 Python 3.12 和 CPU 版 torch/demucs（约 120 MB 下载 / 约 600 MB 落盘），装到 exe 旁边的 `runtime\` 里，安装弹窗实时显示进度，装完自动继续分离；就绪状态可在「设置 → 本地引擎状态」里查看，删掉 `runtime\` 就等于卸载。
@@ -79,7 +79,7 @@ vocaltake/
 └── static/        应援舞台前端（index.html、engine.js、main.js、styles.css 与图标）
 scripts/           图标生成脚本（make_icons.py）
 tests/             启动、接口与 FFmpeg 检查
-.github/workflows/ Windows CI
+.github/workflows/ Windows CI 与 Tag 自动打包 Release
 setup.cmd          安装到项目内的 .venv
 start.cmd          打开桌面应用
 ```

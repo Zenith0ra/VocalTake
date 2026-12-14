@@ -1,0 +1,86 @@
+name: Release Windows EXE
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+
+      - name: Install build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install `
+            "fastapi>=0.115.12" `
+            "pydantic>=2" `
+            "uvicorn[standard]>=0.27" `
+            "python-multipart>=0.0.9" `
+            "imageio-ffmpeg==0.8.1" `
+            "pillow>=10" `
+            "pyinstaller>=6.11" `
+            "pywebview>=6.0,<7" `
+            "pythonnet>=3.0" `
+            "uv"
+
+      - name: Bundle uv.exe into vendor
+        run: |
+          New-Item -ItemType Directory -Force vendor | Out-Null
+          $uvPath = (Get-Command uv.exe).Source
+          Copy-Item -Force $uvPath vendor\uv.exe
+
+      - name: Build VocalTake.exe
+        run: |
+          python -m PyInstaller VocalTake.spec --noconfirm --clean
+          if (-not (Test-Path dist\VocalTake.exe)) {
+            throw "dist\VocalTake.exe was not generated"
+          }
+          $item = Get-Item dist\VocalTake.exe
+          $hash = (Get-FileHash dist\VocalTake.exe -Algorithm SHA256).Hash
+          Write-Output "Built: $($item.Name) ($([math]::Round($item.Length / 1MB, 1)) MB)"
+          Write-Output "SHA256: $hash"
+          "SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ($env:GITHUB_REF_TYPE -eq 'tag') { $env:GITHUB_REF_NAME } else { "${{ github.event.inputs.tag }}" }
+          $notes = @'
+          ## Vocal Take __TAG__
+
+          纯本地 Windows K 歌与录音工作台（应援舞台 Penlight Stage 风格）。
+
+          ### 使用说明
+          1. 下载下方 `VocalTake.exe`，放到任意空文件夹后双击即可运行（无需安装 Python）。
+          2. 曲库、录音与日志会保存在 exe 同级目录的 `data/` 与 `recordings/` 下。
+          3. 首次点击「分离伴奏」时会按需下载独立运行环境（检测到 NVIDIA 显卡自动安装 CUDA 加速版，否则安装 CPU 版），装完即可永久离线使用。
+
+          ### 校验信息
+          - `VocalTake.exe` SHA-256: `__SHA__`
+          '@.Replace('__TAG__', $tag).Replace('__SHA__', $env:SHA256)
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag dist\VocalTake.exe --clobber
+            gh release edit $tag --notes $notes
+          } else {
+            gh release create $tag dist\VocalTake.exe --title "Vocal Take $tag" --notes $notes
+          }
